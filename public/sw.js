@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION whenever you change any file so installed copies pick up the update.
-const VERSION = 'specialty-tracks-v1';
+const VERSION = 'specialty-tracks-v2';
 const ASSETS = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'vendor/pdf-lib.min.js',
   'img/seal.png', 'img/patch.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   'tracks/ops.js', 'tracks/ops-checklists.pdf'];

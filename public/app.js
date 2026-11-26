@@ -232,9 +232,10 @@
         if (st.done) { dot = '<span class="dot ok">✓</span>'; sub = (st.ini ? st.ini + ' · ' : '') + fmt(st.date) + (st.fromAuto ? ' · automatic' : ''); sc = 'ok'; }
         else if (st.au && st.au.pending) { dot = '<span class="dot wait">⏱</span>'; sub = st.au.text; sc = 'wait'; }
         else if (st.au) { dot = '<span class="dot"></span>'; sub = st.au.text; }
-        else if (it.count) { dot = '<span class="dot"></span>'; sub = (st.rec.entries || []).filter(e => e.date).length + ' of ' + it.count + ' logged'; }
+        else if (it.count) { const ds = (st.rec.entries || []).filter(e => e.date).map(e => e.date).sort(); dot = '<span class="dot"></span>'; sub = ds.length + ' of ' + it.count + ' logged' + (ds.length ? ' \u00b7 last ' + fmt(ds[ds.length - 1]) : ' \u2014 tap to log a briefing'); }
         else { dot = '<span class="dot"></span>'; sub = 'Tap to sign off'; }
         if (st.done && st.rec.course) sub += ' · ' + st.rec.course;
+        if (st.done && it.count) sub += ' · ' + (st.rec.entries || []).filter(e => e.date).length + ' briefings logged';
         const warn = st.warn ? `<span class="req-sub warn">⚠ ${esc(st.warn)}</span>` : '';
         const note = st.rec.note ? `<span class="req-sub">📝 ${esc(st.rec.note.length > 90 ? st.rec.note.slice(0, 90) + '…' : st.rec.note)}</span>` : '';
         return `<button class="req" data-act="item" data-item="${it.id}">${dot}<span class="req-text">${esc(it.text)}<span class="req-sub ${sc}">${esc(sub)}</span>${warn}${note}</span></button>`;
@@ -287,7 +288,7 @@
         <label>M.I.<input id="f_mi" value="${esc(m.mi)}" maxlength="2"></label>
         <label>CAP grade<select id="f_grade"><option value=""></option>${GRADES.map(g => `<option${g === m.grade ? ' selected' : ''}>${g}</option>`).join('')}</select></label>
         <label>CAPID<input id="f_capid" value="${esc(m.capid)}" inputmode="numeric"></label>
-        <label>Unit charter no.<input id="f_charter" value="${esc(m.charter)}" placeholder="SER-TN-173"></label>
+        <label>Unit charter no.<input id="f_charter" value="${esc(m.charter)}" placeholder="e.g. SER-TN-173"></label>
         <label>Your initials<input id="f_ini" value="${esc(m.ini)}" maxlength="5" autocapitalize="characters" placeholder="${esc(initialsOf(m).toUpperCase())}"></label>
       </div>
       <div class="actions">${!isNew && Object.keys(S.members).length > 1 ? '<button class="btn danger" data-act="delMember" style="margin-right:auto">Delete member</button>' : ''}
@@ -330,7 +331,7 @@
       <div class="grid">
         <label class="wide">Duty position<select id="d_role">${['Operations Officer', 'Assistant Operations Officer'].map(r => `<option${d.role === r ? ' selected' : ''}>${r}</option>`).join('')}</select></label>
         <label>Level<select id="d_level">${ECHELONS.map(l => `<option value="${l}"${d.level === l ? ' selected' : ''}>${cap(l)}</option>`).join('')}</select></label>
-        <label>Unit<input id="d_unit" value="${esc(d.unit)}" placeholder="SER-TN-173"></label>
+        <label>Unit<input id="d_unit" value="${esc(d.unit)}" placeholder="e.g. SER-TN-173"></label>
         <label>Start date<input type="date" id="d_start" value="${esc(d.start)}"></label>
         <label>End date<input type="date" id="d_end" value="${esc(d.end)}"></label>
       </div><p class="muted tiny" style="margin-top:6px">Leave the end date blank if you’re still in this job.</p>
@@ -353,9 +354,10 @@
     if (st.au) extra += `<div class="auto-box banner ${st.au.met ? 'ok' : st.au.pending ? 'wait' : 'info'}"><b>${st.au.met ? 'Met automatically' : st.au.pending ? 'Counting' : 'Not met yet'}:</b> ${esc(st.au.text)}</div>`;
     if (it.course) extra += `<label>Course attended<select id="i_course"><option value=""></option>${T.courses.map(c => `<option${rec.course === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>`;
     if (it.count) {
-      const en = rec.entries || []; extra += '<h3>Log each one</h3>' + Array.from({ length: it.count }, (_, k) => `<div class="grid" style="margin-bottom:8px">
-        <label>#${k + 1} date<input type="date" data-entry-date="${k}" value="${esc((en[k] || {}).date || '')}"></label>
-        <label>Topic<input data-entry-topic="${k}" value="${esc((en[k] || {}).topic || '')}"></label></div>`).join('');
+      modalCtx.entries = (rec.entries || []).map(e => Object.assign({}, e));
+      if (!modalCtx.entries.length) modalCtx.entries.push({ date: '', topic: '' });
+      extra += `<h3>Briefings taught</h3><p class="muted tiny" style="margin:0 0 8px">Log each one you present. Once ${it.count} are logged, the date completed fills in with the date of the last one.</p>
+        <div id="entryList"></div><button class="btn sm" data-act="addEntry">+ Log a briefing</button><p class="small" id="entryCount" style="margin:8px 0 0"></p>`;
     }
     if (st.warn) extra += `<div class="banner wait">⚠ ${esc(st.warn)}</div>`;
     openModal(`<h2>${esc(lv.name)} — ${esc(sectionOf(lv, it).name.replace(' Requirements', ''))}</h2>
@@ -371,6 +373,22 @@
       <label style="margin-top:12px">Notes / evidence<textarea id="i_note" placeholder="What you did, where the documentation is…">${esc(rec.note || '')}</textarea></label>
       <div class="actions">${rec.date || rec.ini ? '<button class="btn danger" data-act="clearItem" style="margin-right:auto">Clear sign-off</button>' : ''}
         <button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="saveItem">Save</button></div>`);
+    if (it.count) drawEntries();
+  }
+  // briefing log: read what's typed, redraw, and fill the completed date from the last briefing
+  function readEntries() { document.querySelectorAll('[data-entry-date]').forEach(el => { const k = +el.dataset.entryDate; modalCtx.entries[k] = { date: el.value, topic: $(`[data-entry-topic="${k}"]`).value.trim() }; }); }
+  function drawEntries() {
+    const en = modalCtx.entries, n = modalCtx.it.count;
+    $('#entryList').innerHTML = en.map((e, k) => `<div style="display:grid;grid-template-columns:minmax(0,12fr) minmax(0,9fr) 44px;gap:8px;align-items:end;margin-bottom:8px">
+      <label>#${k + 1} date<input type="date" data-entry-date="${k}" value="${esc(e.date)}"></label>
+      <label>Topic<input data-entry-topic="${k}" value="${esc(e.topic)}"></label>
+      <button class="btn sm" data-act="delEntry" data-k="${k}" aria-label="Remove briefing" style="padding:0;min-height:44px">\u00d7</button></div>`).join('');
+    syncEntryDate();
+  }
+  function syncEntryDate() {
+    const dates = modalCtx.entries.filter(e => e.date).map(e => e.date).sort(), n = modalCtx.it.count;
+    $('#entryCount').innerHTML = dates.length >= n ? `<b style="color:var(--ok)">\u2713 ${dates.length} logged \u2014 completed ${esc(fmt(dates[dates.length - 1]))}</b>` : `${dates.length} of ${n} logged`;
+    if (dates.length >= n) $('#i_date').value = dates[dates.length - 1];
   }
   function sectionOf(lv, it) { return lv.sections.find(s => s.items.indexOf(it) >= 0); }
   function saveItem(clear) {
@@ -379,7 +397,11 @@
     if (clear) { delete rec.date; delete rec.ini; }
     else { rec.date = $('#i_date').value; rec.ini = $('#i_ini').value.trim().toUpperCase(); }
     if (it.course) rec.course = $('#i_course').value;
-    if (it.count) rec.entries = Array.from({ length: it.count }, (_, k) => ({ date: $(`[data-entry-date="${k}"]`).value, topic: $(`[data-entry-topic="${k}"]`).value.trim() }));
+    if (it.count) {
+      readEntries(); rec.entries = modalCtx.entries.filter(e => e.date || e.topic).sort((a, b) => (a.date || '9') < (b.date || '9') ? -1 : 1);
+      const dates = rec.entries.filter(e => e.date).map(e => e.date).sort();
+      if (!clear && dates.length >= it.count) rec.date = dates[dates.length - 1];
+    }
     if (it.course && rec.date && !rec.course) { toast('Pick which course you attended.'); return; }
     Object.keys(rec).forEach(k => { if (rec[k] === '' || rec[k] == null) delete rec[k]; });
     if (Object.keys(rec).length) ts.items[key] = rec; else delete ts.items[key];
@@ -466,7 +488,7 @@
       text(fullName(m), 124, n + 6.8, 11, 440);
       text(m.grade, 89, n + 27.5 + 6.8, 10, 72);
       text(m.capid, 213, n + 27.5 + 6.8, 10, 82);
-      text(m.charter, 405, n + 27.5 + 6.8, 10, 158);
+      text(charterFor(m, ts), 405, n + 27.5 + 6.8, 10, 158);
       const cmd = ts.cmd[lv.id] || {};
       if (cmd.sig) {
         const img = await out.embedPng(cmd.sig), maxW = 290, maxH = 30, sc = Math.min(maxW / img.width, maxH / img.height);
@@ -476,6 +498,12 @@
     }
     return out.save();
   }
+  // Profile charter first; if blank, use the unit from the most recent duty assignment.
+  function charterFor(m, ts) {
+    if (m.charter) return m.charter;
+    const d = (ts.duty || []).filter(x => x.unit).sort((a, b) => (a.start || '') < (b.start || '') ? 1 : -1)[0];
+    return d ? d.unit : '';
+  }
   function canShareFiles() {
     try { return !!(navigator.canShare && navigator.canShare({ files: [new File([new Uint8Array(1)], 'x.pdf', { type: 'application/pdf' })] })); } catch (e) { return false; }
   }
@@ -483,6 +511,8 @@
   async function pdfAction(mode, all) {
     const T = TRACKS[$('#app').dataset.track], m = M(), ts = TS(m, T.id);
     const levels = all ? T.levels : [T.levels.find(l => l.id === $('#app').dataset.level)];
+    const missing = [['name', m.last], ['grade', m.grade], ['CAPID', m.capid], ['unit charter no.', charterFor(m, ts)]].filter(x => !x[1]).map(x => x[0]);
+    if (missing.length) toast('Blank on the checklist: ' + missing.join(', ') + '. Add it with Edit on the home screen.');
     const bytes = await buildPdf(T, m, ts, levels);
     const name = (T.pub + '_' + (all ? 'All-Levels' : levels[0].name) + '_Checklist_' + (m.last || 'member')).replace(/[^\w.-]+/g, '-') + '.pdf';
     const file = () => new File([bytes], name, { type: 'application/pdf' });
@@ -546,6 +576,8 @@
       case 'item': itemModal(t.dataset.item); break;
       case 'today': $('#i_date').value = today(); break;
       case 'ini': $('#i_ini').value = t.dataset.v; if (!$('#i_date').value && !(modalCtx.it.auto)) $('#i_date').value = today(); break;
+      case 'addEntry': readEntries(); modalCtx.entries.push({ date: '', topic: '' }); drawEntries(); $(`[data-entry-date="${modalCtx.entries.length - 1}"]`).focus(); break;
+      case 'delEntry': readEntries(); modalCtx.entries.splice(+t.dataset.k, 1); if (!modalCtx.entries.length) modalCtx.entries.push({ date: '', topic: '' }); drawEntries(); break;
       case 'saveItem': saveItem(false); break;
       case 'clearItem': saveItem(true); break;
       case 'pub': { const ts = TS(M(), $('#app').dataset.track), k = t.dataset.pub; if (ts.pubs[k]) delete ts.pubs[k]; else ts.pubs[k] = today(); save(); rerender(); break; }
@@ -567,6 +599,7 @@
   }));
   document.addEventListener('change', e => {
     const t = e.target, m = M();
+    if (t.dataset.entryDate != null && modalCtx && modalCtx.entries) { readEntries(); syncEntryDate(); return; }
     if (t.id === 'helpHide') { S.help.hide = t.checked; save(); return; }
     if (t.id === 'switchMember') { S.cur = t.value; save(); route(); return; }
     if (!m) return;
