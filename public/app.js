@@ -18,7 +18,26 @@
     MSO: 'Mission Safety Officer', MS: 'Mission Scanner', OSC: 'Operations Section Chief', PSC: 'Planning Section Chief',
     MP: 'SAR/DR Mission Pilot', UASMP: 'sUAS Mission Pilot', UAST: 'sUAS Technician', TMP: 'Transport Mission Pilot', UDF: 'Urban Direction Finding Team'
   };
-  const GRADES = ['SM', 'FO', 'TFO', 'SFO', '2d Lt', '1st Lt', 'Capt', 'Maj', 'Lt Col', 'Col'];
+  // Senior member grades (CAPR 35-5 abbreviations), grouped like sUAS Forms
+  const GRADES = [
+    ['Officer', ['2d Lt', '1st Lt', 'Capt', 'Maj', 'Lt Col', 'Col', 'Brig Gen', 'Maj Gen']],
+    ['Flight officer', ['FO', 'TFO', 'SFO']],
+    ['NCO', ['SSgt', 'TSgt', 'MSgt', 'SMSgt', 'CMSgt']],
+    ['No grade', ['SM']]];
+  const CAP_REGIONS = [['NER', 'Northeast'], ['MAR', 'Mid-Atlantic'], ['GLR', 'Great Lakes'], ['SER', 'Southeast'],
+    ['NCR', 'North Central'], ['SWR', 'Southwest'], ['RMR', 'Rocky Mountain'], ['PCR', 'Pacific']];
+  const CAP_WINGS = {
+    NER: ['CT', 'MA', 'ME', 'NH', 'NJ', 'NY', 'PA', 'RI', 'VT'], MAR: ['DC', 'DE', 'MD', 'NC', 'SC', 'VA', 'WV'],
+    GLR: ['IL', 'IN', 'KY', 'MI', 'OH', 'WI'], SER: ['AL', 'FL', 'GA', 'MS', 'PR', 'TN'], NCR: ['IA', 'KS', 'MN', 'MO', 'ND', 'NE', 'SD'],
+    SWR: ['AR', 'AZ', 'LA', 'NM', 'OK', 'TX'], RMR: ['CO', 'ID', 'MT', 'UT', 'WY'], PCR: ['AK', 'CA', 'HI', 'NV', 'OR', 'WA'] };
+  const WING_NAMES = { AK: 'Alaska', AL: 'Alabama', AR: 'Arkansas', AZ: 'Arizona', CA: 'California', CO: 'Colorado', CT: 'Connecticut',
+    DC: 'National Capital', DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', IA: 'Iowa', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana',
+    KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', MA: 'Massachusetts', MD: 'Maryland', ME: 'Maine', MI: 'Michigan', MN: 'Minnesota',
+    MO: 'Missouri', MS: 'Mississippi', MT: 'Montana', NC: 'North Carolina', ND: 'North Dakota', NE: 'Nebraska', NH: 'New Hampshire',
+    NJ: 'New Jersey', NM: 'New Mexico', NV: 'Nevada', NY: 'New York', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania',
+    PR: 'Puerto Rico', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah',
+    VA: 'Virginia', VT: 'Vermont', WA: 'Washington', WI: 'Wisconsin', WV: 'West Virginia', WY: 'Wyoming' };
+  const regionOfWing = w => Object.keys(CAP_WINGS).find(r => CAP_WINGS[r].indexOf(w) >= 0) || '';
   const ECHELONS = ['squadron', 'group', 'wing', 'region', 'national'];
   const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -277,6 +296,34 @@
   let modalCtx = null;
   $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && !(modalCtx && modalCtx.sticky)) closeModal(); });
 
+  // ---------- unit charter: Region / Wing drop-downs + squadron number (same as sUAS Forms) ----------
+  function wingOptions(reg, cur) {
+    const opt = w => `<option value="${w}"${w === cur ? ' selected' : ''}>${w} – ${WING_NAMES[w]}</option>`;
+    const head = '<option value="">Wing…</option>';
+    if (reg && CAP_WINGS[reg]) return head + CAP_WINGS[reg].map(opt).join('');
+    return head + CAP_REGIONS.map(([r, n]) => `<optgroup label="${r} – ${n}">${CAP_WINGS[r].map(opt).join('')}</optgroup>`).join('');
+  }
+  function charterFields(px, label, value) {
+    const p = String(value || '').toUpperCase().split('-').map(x => x.trim());
+    let reg = '', wing = '', sq = '';
+    if (CAP_WINGS[p[0]]) { reg = p[0]; wing = CAP_WINGS[reg].indexOf(p[1]) >= 0 ? p[1] : ''; sq = p.slice(wing ? 2 : 1).join('-'); }
+    else if (regionOfWing(p[0])) { wing = p[0]; reg = regionOfWing(wing); sq = p.slice(1).join('-'); }
+    else sq = p.join('-');
+    const regs = '<option value="">Region…</option>' + CAP_REGIONS.map(([k, n]) => `<option value="${k}"${k === reg ? ' selected' : ''}>${k} – ${n}</option>`).join('');
+    return `<div class="charter" style="margin-top:10px"><div style="font-size:13px;font-weight:600;color:var(--muted)">${esc(label)} <span class="tiny" id="${px}_chHint" style="font-weight:500"></span></div>
+      <div class="grid g3" style="margin-top:4px">
+        <label>Region<select id="${px}_reg" data-ch="${px}">${regs}</select></label>
+        <label>Wing<select id="${px}_wing" data-ch="${px}">${wingOptions(reg, wing)}</select></label>
+        <label>Squadron<input id="${px}_sq" data-ch="${px}" inputmode="numeric" maxlength="4" value="${esc(sq)}" autocomplete="off" placeholder="e.g. 173"></label>
+      </div></div>`;
+  }
+  const charterValue = px => [$('#' + px + '_reg').value, $('#' + px + '_wing').value, $('#' + px + '_sq').value].map(x => String(x || '').trim().toUpperCase()).filter(Boolean).join('-');
+  function charterChanged(t) {
+    const px = t.dataset.ch, reg = $('#' + px + '_reg'), wing = $('#' + px + '_wing');
+    if (t === reg) { const w = CAP_WINGS[reg.value] && CAP_WINGS[reg.value].indexOf(wing.value) >= 0 ? wing.value : ''; wing.innerHTML = wingOptions(reg.value, w); }
+    else if (t === wing && wing.value && !reg.value) { reg.value = regionOfWing(wing.value); wing.innerHTML = wingOptions(reg.value, wing.value); }
+    const v = charterValue(px); $('#' + px + '_chHint').textContent = v ? '— prints as ' + v : '';
+  }
   function memberModal(isNew) {
     const m = isNew ? newMember() : M();
     modalCtx = { kind: 'member', isNew, m };
@@ -286,19 +333,20 @@
         <label>Last name<input id="f_last" value="${esc(m.last)}" autocomplete="family-name"></label>
         <label>First name<input id="f_first" value="${esc(m.first)}" autocomplete="given-name"></label>
         <label>M.I.<input id="f_mi" value="${esc(m.mi)}" maxlength="2"></label>
-        <label>CAP grade<select id="f_grade"><option value=""></option>${GRADES.map(g => `<option${g === m.grade ? ' selected' : ''}>${g}</option>`).join('')}</select></label>
+        <label>CAP grade<select id="f_grade"><option value="">Grade…</option>${GRADES.map(([grp, gs]) => `<optgroup label="${grp}">${gs.map(g => `<option${g === m.grade ? ' selected' : ''}>${g}</option>`).join('')}</optgroup>`).join('')}</select></label>
         <label>CAPID<input id="f_capid" value="${esc(m.capid)}" inputmode="numeric"></label>
-        <label>Unit charter no.<input id="f_charter" value="${esc(m.charter)}" placeholder="e.g. SER-TN-173"></label>
         <label>Your initials<input id="f_ini" value="${esc(m.ini)}" maxlength="5" autocapitalize="characters" placeholder="${esc(initialsOf(m).toUpperCase())}"></label>
       </div>
+      ${charterFields('f', 'Unit charter no.', m.charter)}
       <div class="actions">${!isNew && Object.keys(S.members).length > 1 ? '<button class="btn danger" data-act="delMember" style="margin-right:auto">Delete member</button>' : ''}
         ${isNew && !M() ? '' : '<button class="btn" data-act="close">Cancel</button>'}<button class="btn primary" data-act="saveMember">Save</button></div>`);
+    charterChanged($('#f_sq'));
     if (isNew && !M()) modalCtx.sticky = true;
   }
   function saveMember() {
     const m = modalCtx.m, v = id => $('#' + id).value.trim();
     m.last = v('f_last'); m.first = v('f_first'); m.mi = v('f_mi').toUpperCase(); m.grade = v('f_grade'); m.capid = v('f_capid');
-    m.charter = v('f_charter').toUpperCase(); m.ini = v('f_ini').toUpperCase();
+    m.charter = charterValue('f'); m.ini = v('f_ini').toUpperCase();
     if (!m.last || !m.first) { toast('Enter at least a first and last name.'); return; }
     const first = !Object.keys(S.members).length;
     S.members[m.id] = m; S.cur = m.id; save(); closeModal(); route();
@@ -330,15 +378,16 @@
     openModal(`<h2>${id ? 'Edit' : 'Add'} duty assignment</h2>
       <div class="grid">
         <label class="wide">Duty position<select id="d_role">${['Operations Officer', 'Assistant Operations Officer'].map(r => `<option${d.role === r ? ' selected' : ''}>${r}</option>`).join('')}</select></label>
-        <label>Level<select id="d_level">${ECHELONS.map(l => `<option value="${l}"${d.level === l ? ' selected' : ''}>${cap(l)}</option>`).join('')}</select></label>
-        <label>Unit<input id="d_unit" value="${esc(d.unit)}" placeholder="e.g. SER-TN-173"></label>
+        <label class="wide">Level<select id="d_level">${ECHELONS.map(l => `<option value="${l}"${d.level === l ? ' selected' : ''}>${cap(l)}</option>`).join('')}</select></label>
+        <div class="wide">${charterFields('d', 'Unit', d.unit)}</div>
         <label>Start date<input type="date" id="d_start" value="${esc(d.start)}"></label>
         <label>End date<input type="date" id="d_end" value="${esc(d.end)}"></label>
       </div><p class="muted tiny" style="margin-top:6px">Leave the end date blank if you’re still in this job.</p>
       <div class="actions">${id ? '<button class="btn danger" data-act="delDuty" style="margin-right:auto">Remove</button>' : ''}<button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="saveDuty">Save</button></div>`);
+    charterChanged($('#d_sq'));
   }
   function saveDuty() {
-    const d = modalCtx.d; d.role = $('#d_role').value; d.level = $('#d_level').value; d.unit = $('#d_unit').value.trim().toUpperCase(); d.start = $('#d_start').value; d.end = $('#d_end').value;
+    const d = modalCtx.d; d.role = $('#d_role').value; d.level = $('#d_level').value; d.unit = charterValue('d'); d.start = $('#d_start').value; d.end = $('#d_end').value;
     if (!d.start) { toast('Enter the start date.'); return; }
     if (d.end && d.end < d.start) { toast('End date is before the start date.'); return; }
     if (modalCtx.isNew) modalCtx.ts.duty.push(d); save(); closeModal(); rerender();
@@ -599,6 +648,7 @@
   }));
   document.addEventListener('change', e => {
     const t = e.target, m = M();
+    if (t.dataset.ch) { charterChanged(t); return; }
     if (t.dataset.entryDate != null && modalCtx && modalCtx.entries) { readEntries(); syncEntryDate(); return; }
     if (t.id === 'helpHide') { S.help.hide = t.checked; save(); return; }
     if (t.id === 'switchMember') { S.cur = t.value; save(); route(); return; }
@@ -610,6 +660,7 @@
     else if (t.dataset.award) { if (t.value) ts.awards[t.dataset.award] = t.value; else delete ts.awards[t.dataset.award]; save(); rerender(); }
     else if (t.dataset.cmd) { const c = ts.cmd[$('#app').dataset.level] = ts.cmd[$('#app').dataset.level] || {}; c.date = t.value; save(); }
   });
+  document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.ch) charterChanged(e.target); });
   $('#helpBtn').addEventListener('click', openHelp);
   addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden && !(modalCtx && modalCtx.sticky)) closeModal(); });
 
