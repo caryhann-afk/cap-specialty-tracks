@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CAP Specialty Tracks</title>
+<meta name="description" content="Track your CAP senior member specialty track training and print the official checklists.">
+<meta name="theme-color" content="#0b2a5b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Specialty Tracks">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <img class="logo" src="img/seal.png" alt="Civil Air Patrol seal">
+    <div class="title-block">
+      <div class="eyebrow">Civil Air Patrol &middot; Senior Members</div>
+      <h1>Specialty Tracks</h1>
+    </div>
+    <img class="logo" src="img/patch.png" alt="TN-173 patch">
+  </div>
+  <div class="top-actions">
+    <button id="installBtn" class="ghost" hidden>Install</button>
+    <button id="helpBtn" class="ghost">Help</button>
+  </div>
+</header>
+
+<div id="iosHint" class="ios-hint" hidden>
+  To install on iPhone/iPad: tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>.
+  <button class="x" id="iosHintClose" aria-label="Dismiss">&times;</button>
+</div>
+
+<main id="app"></main>
+<p class="foot">Works offline once loaded. Your records stay on this device &mdash; use Backup to save a copy.</p>
+
+<div id="modal" class="modal" hidden><div class="sheet" id="sheet"></div></div>
+<div id="toast" class="toast" hidden></div>
+<input type="file" id="importFile" accept="application/json,.json" hidden>
+
+<script src="vendor/pdf-lib.min.js"></script>
+<script src="tracks/ops.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,601 @@
+/* CAP Specialty Tracks — tracks a senior member's specialty track training and fills in the official checklists.
+   Each track lives in tracks/<id>.js (requirements word-for-word + where each row sits on the checklist PDF).
+   Everything is stored on this device (localStorage). */
+(function () {
+  'use strict';
+  const KEY = 'cap-specialty-tracks-v1';
+  const TRACKS = window.TRACKS || {};
+  const $ = s => document.querySelector(s);
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/i.test(navigator.userAgent);
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+  const QUALS = {
+    ADIS: 'Advanced Digital Imagery System Operator', AP: 'Airborne Photographer', AOBD: 'Air Operations Branch Director',
+    CERT: 'Community Emergency Response Team', CUL: 'Communications Unit Leader', FASC: 'Finance/Admin Section Chief',
+    FLM: 'Flight Line Marshaller', FLS: 'Flight Line Supervisor', GBD: 'Ground Branch Director', GTM: 'Ground Team Member (any level)',
+    GTL: 'Ground Team Leader', IC: 'Incident Commander (any level)', LSC: 'Logistics Section Chief', MO: 'Mission Observer',
+    MSO: 'Mission Safety Officer', MS: 'Mission Scanner', OSC: 'Operations Section Chief', PSC: 'Planning Section Chief',
+    MP: 'SAR/DR Mission Pilot', UASMP: 'sUAS Mission Pilot', UAST: 'sUAS Technician', TMP: 'Transport Mission Pilot', UDF: 'Urban Direction Finding Team'
+  };
+  const GRADES = ['SM', 'FO', 'TFO', 'SFO', '2d Lt', '1st Lt', 'Capt', 'Maj', 'Lt Col', 'Col'];
+  const ECHELONS = ['squadron', 'group', 'wing', 'region', 'national'];
+  const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  // ---------- dates (ISO yyyy-mm-dd strings only; never new Date('yyyy-mm-dd'), which shifts a day in US time zones) ----------
+  const pad2 = n => String(n).padStart(2, '0');
+  function today() { const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function parts(iso) { const p = String(iso).split('-').map(Number); return { y: p[0], m: p[1], d: p[2] }; }
+  function utc(iso) { const p = parts(iso); return Date.UTC(p.y, p.m - 1, p.d); }
+  function fromUtc(t) { const d = new Date(t); return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate()); }
+  function addMonths(iso, n) {
+    const p = parts(iso); let m = p.m - 1 + n, y = p.y + Math.floor(m / 12); m = ((m % 12) + 12) % 12;
+    const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    return y + '-' + pad2(m + 1) + '-' + pad2(Math.min(p.d, last));
+  }
+  const addDays = (iso, n) => fromUtc(utc(iso) + n * 864e5);
+  const daysBetween = (a, b) => Math.round((utc(b) - utc(a)) / 864e5);
+  function fmt(iso) { if (!iso) return ''; const p = parts(iso); return p.d + ' ' + MON[p.m - 1] + ' ' + p.y; }
+  function untilText(iso) {
+    const d = daysBetween(today(), iso); if (d <= 0) return 'now';
+    if (d < 45) return d + ' day' + (d === 1 ? '' : 's');
+    const mo = Math.round(d / 30.44); return mo + ' month' + (mo === 1 ? '' : 's');
+  }
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const uid = () => Math.random().toString(36).slice(2, 10);
+
+  // ---------- state ----------
+  let S = load();
+  function load() {
+    try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.members) return s; } catch (e) {}
+    return { v: 1, cur: null, members: {}, help: {} };
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save — device storage is full.'); } }
+  const M = () => S.members[S.cur] || null;
+  function newMember() { return { id: uid(), last: '', first: '', mi: '', grade: '', capid: '', charter: '', ini: '', pd: {}, quals: [], tracks: {} }; }
+  function TS(m, tid) {
+    if (!m.tracks[tid]) m.tracks[tid] = { enrolled: '', awards: {}, ojtName: '', ojtIni: '', duty: [], items: {}, pubs: {}, cmd: {} };
+    return m.tracks[tid];
+  }
+  const fullName = m => [m.last, m.first].filter(Boolean).join(', ') + (m.mi ? ' ' + m.mi.replace(/\.$/, '') + '.' : '');
+  const shortName = m => ((m.grade ? m.grade + ' ' : '') + (m.first || '') + ' ' + (m.last || '')).trim() || 'New member';
+  const initialsOf = m => m.ini || ((m.first || '')[0] || '') + ((m.mi || '')[0] || '') + ((m.last || '')[0] || '');
+
+  // ---------- requirement logic ----------
+  function evalAuto(T, m, ts, it) {
+    const a = it.auto, now = today();
+    if (a.type === 'pd') {
+      const d = m.pd[a.level];
+      return d ? { met: true, date: d, text: 'PD Level ' + ROMAN[a.level] + ' completed ' + fmt(d) }
+        : { met: false, text: 'Add your PD Level ' + ROMAN[a.level] + ' completion date on the home screen.' };
+    }
+    if (a.type === 'since') {
+      const start = a.from === 'enrolled' ? ts.enrolled : ts.awards[a.from];
+      const label = a.from === 'enrolled' ? 'track start date' : levelName(T, a.from) + ' rating date';
+      if (!start) return { met: false, text: 'Enter your ' + label + ' (Track setup) to start the clock.' };
+      const due = addMonths(start, a.months);
+      return due <= now ? { met: true, date: due, text: a.months + ' months reached on ' + fmt(due) + ' (from ' + label + ' ' + fmt(start) + ')' }
+        : { met: false, pending: true, date: due, text: untilText(due) + ' to go — met on ' + fmt(due) };
+    }
+    if (a.type === 'qual') {
+      const set = T.quals[a.set];
+      const qs = m.quals.filter(q => q.date && set.indexOf(q.code) >= 0).sort((x, y) => x.date < y.date ? -1 : 1);
+      if (!qs.length) return { met: false, text: a.set === 'supervisory' ? 'Add a supervisory qualification (AOBD, GBD, IC, OSC or PSC) on the home screen.' : 'Add an Attachment 1 qualification on the home screen.' };
+      const q = qs[0], due = addMonths(q.date, a.months);
+      const base = q.code + ' earned ' + fmt(q.date);
+      if (!a.months) return { met: true, date: q.date, text: base };
+      return due <= now ? { met: true, date: due, text: base + ' — ' + a.months + ' months on ' + fmt(due) }
+        : { met: false, pending: true, date: due, text: base + ' — ' + untilText(due) + ' to go, met on ' + fmt(due) };
+    }
+    if (a.type === 'duty') {
+      const after = a.after ? ts.awards[a.after] : null;
+      if (a.after && !after) return { met: false, text: 'Counts from your ' + levelName(T, a.after) + ' rating date — enter it in Track setup.' };
+      const min = ECHELONS.indexOf(a.minLevel);
+      let iv = ts.duty.filter(d => d.start && ECHELONS.indexOf(d.level) >= min).map(d => {
+        let s = d.start; if (after && s < after) s = after;
+        return { s, e: d.end || now, open: !d.end };
+      }).filter(x => x.s < x.e).sort((x, y) => x.s < y.s ? -1 : 1);
+      if (!iv.length) return { met: false, text: 'Add your ' + a.minLevel + ' (or higher) Ops Officer / Asst Ops Officer assignment under Duty assignments.' };
+      const merged = []; iv.forEach(x => { const l = merged[merged.length - 1]; if (l && x.s <= l.e) { if (x.e > l.e) { l.e = x.e; l.open = x.open; } } else merged.push(Object.assign({}, x)); });
+      const need = daysBetween(merged[0].s, addMonths(merged[0].s, a.months));
+      let cum = 0;
+      for (const x of merged) {
+        const len = daysBetween(x.s, x.e);
+        if (cum + len >= need) { const d = addDays(x.s, need - cum); return { met: true, date: d, text: a.months + ' months of ' + a.minLevel + '-level (or higher) service reached ' + fmt(d) }; }
+        cum += len;
+      }
+      const served = (cum / 30.44).toFixed(1).replace(/\.0$/, '');
+      if (merged[merged.length - 1].open) { const d = addDays(now, need - cum); return { met: false, pending: true, date: d, text: served + ' of ' + a.months + ' months served — met on ' + fmt(d) + ' if you stay in the job' }; }
+      return { met: false, text: served + ' of ' + a.months + ' months served. Add or update your duty assignment.' };
+    }
+    return { met: false, text: '' };
+  }
+
+  function itemState(T, m, ts, lv, it) {
+    const rec = ts.items[lv.id + '.' + it.id] || {};
+    const au = it.auto ? evalAuto(T, m, ts, it) : null;
+    const st = { rec, au, done: false, date: null, ini: rec.ini || '', warn: '', fromAuto: false };
+    const logged = (rec.entries || []).filter(e => e.date);
+    if (rec.date) { st.done = true; st.date = rec.date; }
+    else if (au && au.met) { st.done = true; st.date = au.date; st.fromAuto = true; }
+    else if (it.count && logged.length >= it.count) { st.done = true; st.date = logged.map(e => e.date).sort().pop(); }
+    if (it.after && st.date && ts.awards[it.after] && st.date < ts.awards[it.after]) st.warn = 'Dated before your ' + levelName(T, it.after) + ' rating — it must be after.';
+    if (it.notSameAs && rec.course) { const o = ts.items[it.notSameAs] || {}; if (o.course && o.course === rec.course) st.warn = 'Same course you used for Senior — it must be a different one.'; }
+    if (it.course && st.done && !rec.course) st.warn = 'Pick which course you attended.';
+    return st;
+  }
+  function levelName(T, id) { const l = T.levels.find(x => x.id === id); return l ? l.name : id; }
+  function levelProgress(T, m, ts, lv) {
+    let n = 0, d = 0; lv.sections.forEach(s => s.items.forEach(it => { n++; if (itemState(T, m, ts, lv, it).done) d++; }));
+    return { n, d, pct: n ? Math.round(d / n * 100) : 0 };
+  }
+  function workingLevel(T, ts) { return T.levels.find(l => !ts.awards[l.id]) || T.levels[T.levels.length - 1]; }
+
+  // ---------- routing / render ----------
+  function route() {
+    const h = location.hash.replace(/^#\/?/, '').split('/');
+    if (!M()) return renderHome();
+    if (h[0] === 't' && TRACKS[h[1]]) return renderTrack(TRACKS[h[1]], h[2]);
+    renderHome();
+  }
+  addEventListener('hashchange', () => { if (!/^#\/t\//.test(location.hash)) setupOpen = null; route(); scrollTo(0, 0); });
+  function rerender() { const y = scrollY; route(); scrollTo(0, y); }
+
+  function renderHome() {
+    const m = M(), app = $('#app');
+    if (!m) {
+      app.innerHTML = `<section class="card"><h2>Welcome</h2><p class="muted small" style="margin-top:6px">Track your senior member specialty track training, sign off each requirement, and print the official CAP checklist for your commander.</p>
+        <button class="btn primary" data-act="addMember">Set up your member profile</button>
+        <button class="btn" data-act="import" style="margin-left:6px">Restore a backup</button></section>`;
+      return;
+    }
+    const others = Object.values(S.members).filter(x => x.id !== m.id);
+    const pdRows = [1, 2, 3, 4, 5].map(l => `<div class="list-row"><div class="grow"><b>Level ${ROMAN[l]}</b></div>
+      <input type="date" style="max-width:190px;margin:0" data-pd="${l}" value="${esc(m.pd[l] || '')}" aria-label="Level ${ROMAN[l]} completed"></div>`).join('');
+    const qualRows = m.quals.length ? m.quals.slice().sort((a, b) => (a.date || '') < (b.date || '') ? -1 : 1).map(q => `<div class="list-row"><div class="grow"><b>${esc(q.code === 'OTHER' ? q.name : q.code)}</b> <span class="muted small">${esc(q.code === 'OTHER' ? '' : QUALS[q.code] || '')}</span><div class="tiny muted">Earned ${esc(fmt(q.date)) || '—'}</div></div>
+      <button class="link-btn" data-act="editQual" data-id="${q.id}">Edit</button></div>`).join('') : '<p class="muted small">None yet. Add the ES / aircrew qualifications you hold — several track requirements check these automatically.</p>';
+    const trackCards = Object.values(TRACKS).map(T => {
+      const ts = m.tracks[T.id];
+      if (!ts) return `<a class="track-card" href="#/t/${T.id}"><span class="badge">${esc(T.code)}</span><span class="track-text"><b>${esc(T.title)}</b><span class="muted small">${esc(T.pub)} · Not started — tap to begin</span></span><span class="chev">›</span></a>`;
+      const lv = workingLevel(T, ts), p = levelProgress(T, m, ts, lv);
+      const awarded = T.levels.filter(l => ts.awards[l.id]).map(l => `<span class="pill ok">${esc(l.name)} ✓</span>`).join(' ');
+      const allDone = T.levels.every(l => ts.awards[l.id]);
+      return `<a class="track-card" href="#/t/${T.id}"><span class="badge">${esc(T.code)}</span><span class="track-text"><b>${esc(T.title)}</b>
+        <span class="muted small">${allDone ? 'Master rating awarded' : 'Working on ' + esc(lv.name) + ' — ' + p.d + ' of ' + p.n + ' requirements'}</span>
+        ${allDone ? '' : `<span class="bar${p.pct === 100 ? ' done' : ''}"><span style="width:${p.pct}%"></span></span>`}${awarded ? '<span>' + awarded + '</span>' : ''}</span><span class="chev">›</span></a>`;
+    }).join('');
+    app.innerHTML = `
+      <section class="card"><div class="member"><div class="avatar">${esc(initialsOf(m).toUpperCase() || '?')}</div>
+        <div class="grow" style="flex:1;min-width:0"><div class="member-name">${esc(shortName(m))}</div>
+        <div class="muted small">CAPID ${esc(m.capid || '—')} · ${esc(m.charter || 'Unit not set')}</div></div>
+        <button class="btn sm" data-act="editMember">Edit</button></div>
+        ${others.length ? `<label style="margin-top:12px">Switch member<select id="switchMember"><option value="${m.id}">${esc(shortName(m))}</option>${others.map(o => `<option value="${o.id}">${esc(shortName(o))}</option>`).join('')}</select></label>` : ''}
+      </section>
+      <section class="card"><div class="card-head"><h2>Specialty tracks</h2></div>${trackCards}
+        <p class="muted tiny" style="margin:10px 0 0">More specialty tracks will be added here.</p></section>
+      <section class="card"><div class="card-head"><h2>Professional Development</h2></div>
+        <p class="muted small">Enter the date you completed each level.</p><div class="list">${pdRows}</div></section>
+      <section class="card"><div class="card-head"><h2>ES / aircrew qualifications</h2><button class="btn sm" data-act="addQual">+ Add</button></div><div class="list">${qualRows}</div></section>
+      <section class="card"><div class="card-head"><h2>Backup &amp; members</h2></div>
+        <p class="muted small">Your records live only on this device. Save a backup file now and then (email it to yourself or keep it in your files) so you can restore it on a new phone or computer.</p>
+        <div class="row-btns"><button class="btn" data-act="export">Save backup</button><button class="btn" data-act="import">Restore backup</button>
+        <button class="btn" data-act="addMember">+ Add another member</button></div>
+        <p class="muted tiny" style="margin:10px 0 0">OJT supervisors can add trainees as extra members and switch between them.</p></section>`;
+  }
+
+  function renderTrack(T, lvId) {
+    const m = M(), ts = TS(m, T.id); save();
+    const tab = lvId === 'reading' ? 'reading' : (T.levels.find(l => l.id === lvId) || workingLevel(T, ts)).id;
+    const tabs = T.levels.map(l => {
+      const p = levelProgress(T, m, ts, l), aw = ts.awards[l.id];
+      return `<a class="tab${tab === l.id ? ' on' : ''}" href="#/t/${T.id}/${l.id}">${esc(l.name)}<small>${aw ? 'Awarded ✓' : p.d + '/' + p.n}</small></a>`;
+    }).join('') + `<a class="tab${tab === 'reading' ? ' on' : ''}" href="#/t/${T.id}/reading">Reading<small>${countPubs(T, ts)}</small></a>`;
+    const dutyRows = ts.duty.length ? ts.duty.slice().sort((a, b) => a.start < b.start ? -1 : 1).map(d => `<div class="list-row"><div class="grow"><b>${esc(d.role)}</b> <span class="pill">${esc(cap(d.level))}</span>
+      <div class="tiny muted">${esc(d.unit || '')}${d.unit ? ' · ' : ''}${esc(fmt(d.start))} – ${d.end ? esc(fmt(d.end)) : 'present'}</div></div>
+      <button class="link-btn" data-act="editDuty" data-id="${d.id}">Edit</button></div>`).join('')
+      : '<p class="muted small">Add each Operations Officer or Assistant Operations Officer assignment (with its level). The service-time requirements are worked out from these.</p>';
+    $('#app').innerHTML = `
+      <a class="back" href="#/">‹ Home</a>
+      <section class="card"><div class="card-head"><div><div class="muted tiny">${esc(T.pub)} · ${esc(T.rev)}</div><h2>${esc(T.title)} Specialty Track</h2></div></div>
+        <details id="setup" ${(setupOpen == null ? !ts.enrolled : setupOpen) ? 'open' : ''}><summary style="min-height:44px;display:flex;align-items:center;font-weight:700;cursor:pointer">Track setup</summary>
+        <p class="muted small">${esc(T.prereq)}</p>
+        <div class="grid g4">
+          <label class="wide">Date you started this track<input type="date" data-ts="enrolled" value="${esc(ts.enrolled)}"></label>
+          ${T.levels.map(l => `<label>${esc(l.name)} rating awarded<input type="date" data-award="${l.id}" value="${esc(ts.awards[l.id] || '')}"></label>`).join('')}
+          <label>OJT supervisor<input data-ts="ojtName" value="${esc(ts.ojtName)}" placeholder="Grade and name"></label>
+          <label>Their initials<input data-ts="ojtIni" value="${esc(ts.ojtIni)}" maxlength="5" autocapitalize="characters"></label>
+        </div>
+        <p class="muted tiny" style="margin:8px 0 0">Enter a rating date only after your commander has awarded it in eServices.</p></details>
+      </section>
+      <section class="card"><div class="card-head"><h2>Duty assignments</h2><button class="btn sm" data-act="addDuty">+ Add</button></div><div class="list">${dutyRows}</div></section>
+      <nav class="tabs">${tabs}</nav>
+      <div id="levelPane">${tab === 'reading' ? readingPane(T, ts) : levelPane(T, m, ts, T.levels.find(l => l.id === tab))}</div>`;
+    $('#app').dataset.track = T.id; $('#app').dataset.level = tab;
+  }
+  let setupOpen = null;
+  document.addEventListener('toggle', e => { if (e.target.id === 'setup') setupOpen = e.target.open; }, true);
+  const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
+  function countPubs(T, ts) { let n = 0, d = 0; T.pubs.forEach(g => g.items.forEach(p => { n++; if (ts.pubs[p[0]]) d++; })); return d + '/' + n; }
+
+  function levelPane(T, m, ts, lv) {
+    const i = T.levels.indexOf(lv), prev = T.levels[i - 1], p = levelProgress(T, m, ts, lv);
+    let banner = '';
+    if (ts.awards[lv.id]) banner = `<div class="banner ok"><b>${esc(lv.name)} rating awarded ${esc(fmt(ts.awards[lv.id]))}.</b> ${esc(lv.award)}.</div>`;
+    else if (prev && !ts.awards[prev.id]) banner = `<div class="banner info">You can log ${esc(lv.name)} work now, but this rating can’t be awarded until your ${esc(prev.name)} rating is awarded.</div>`;
+    else if (p.d === p.n) banner = `<div class="banner ok"><b>All ${p.n} requirements met.</b> Tell your OJT supervisor and unit commander. The commander reviews you and awards the rating in eServices (specialty track administration module). Then enter the award date in Track setup.</div>`;
+    const secs = lv.sections.map(sec => {
+      let sd = 0;
+      const rows = sec.items.map(it => {
+        const st = itemState(T, m, ts, lv, it); if (st.done) sd++;
+        let dot = '', sub = '', sc = '';
+        if (st.done) { dot = '<span class="dot ok">✓</span>'; sub = (st.ini ? st.ini + ' · ' : '') + fmt(st.date) + (st.fromAuto ? ' · automatic' : ''); sc = 'ok'; }
+        else if (st.au && st.au.pending) { dot = '<span class="dot wait">⏱</span>'; sub = st.au.text; sc = 'wait'; }
+        else if (st.au) { dot = '<span class="dot"></span>'; sub = st.au.text; }
+        else if (it.count) { dot = '<span class="dot"></span>'; sub = (st.rec.entries || []).filter(e => e.date).length + ' of ' + it.count + ' logged'; }
+        else { dot = '<span class="dot"></span>'; sub = 'Tap to sign off'; }
+        if (st.done && st.rec.course) sub += ' · ' + st.rec.course;
+        const warn = st.warn ? `<span class="req-sub warn">⚠ ${esc(st.warn)}</span>` : '';
+        const note = st.rec.note ? `<span class="req-sub">📝 ${esc(st.rec.note.length > 90 ? st.rec.note.slice(0, 90) + '…' : st.rec.note)}</span>` : '';
+        return `<button class="req" data-act="item" data-item="${it.id}">${dot}<span class="req-text">${esc(it.text)}<span class="req-sub ${sc}">${esc(sub)}</span>${warn}${note}</span></button>`;
+      }).join('');
+      return `<div class="sec-title"><span>${esc(sec.name)}</span><span>${sd}/${sec.items.length}</span></div>${rows}`;
+    }).join('');
+    const cmd = ts.cmd[lv.id] || {};
+    return `<section class="card">${banner}
+        <div class="card-head"><h2>${esc(lv.name)} rating</h2><span class="pill${p.d === p.n ? ' ok' : ''}">${p.pct}%</span></div>
+        <div class="bar${p.d === p.n ? ' done' : ''}"><span style="width:${p.pct}%"></span></div>
+        <p class="muted tiny" style="margin:6px 0 0">Earns: ${esc(lv.award)}</p>
+        ${secs}</section>
+      <section class="card"><div class="card-head"><h2>Official checklist</h2></div>
+        <p class="muted small">Fills in the ${esc(T.pub)} ${esc(lv.name)} Level Training Checklist with your initials and dates, name, grade, CAPID and unit.</p>
+        <h3>Commander’s signature (optional)</h3>
+        <button class="sig-box" data-act="sign" aria-label="Commander signature">${cmd.sig ? `<img src="${cmd.sig}" alt="Signature">` : '<span class="muted small">Tap for the commander to sign</span>'}</button>
+        <div class="grid" style="margin-top:8px"><label>Signature date<input type="date" data-cmd="date" value="${esc(cmd.date || '')}"></label>
+          <div style="display:flex;align-items:flex-end">${cmd.sig ? '<button class="btn sm danger" data-act="clearSig">Remove signature</button>' : ''}</div></div>
+        <div class="row-btns" style="margin-top:14px"><button class="btn primary" data-act="pdf" data-mode="preview">Preview</button>
+          <button class="btn" data-act="pdf" data-mode="download">Download</button><button class="btn" data-act="pdf" data-mode="print">Print</button>
+          ${canShareFiles() ? '<button class="btn" data-act="pdf" data-mode="share">Share</button>' : ''}
+          <button class="btn" data-act="pdf" data-mode="download" data-all="1">All 3 checklists</button></div>
+      </section>`;
+  }
+
+  function readingPane(T, ts) {
+    return `<section class="card"><div class="card-head"><h2>Publications to review</h2></div>
+      <p class="muted small">Tap a publication when you’ve reviewed it (including its ICLs, pamphlets and forms). All are in the CAP Publications Library.</p>
+      ${T.pubs.map(g => `<h3>${esc(g.group)}</h3>${g.items.map(p => {
+        const d = ts.pubs[p[0]];
+        return `<button class="pub-row" data-act="pub" data-pub="${esc(p[0])}"><span class="dot${d ? ' ok' : ''}">${d ? '✓' : ''}</span><span class="req-text"><b>${esc(p[0])}</b> ${esc(p[1])}${d ? `<span class="req-sub ok">Reviewed ${esc(fmt(d))}</span>` : ''}</span></button>`;
+      }).join('')}`).join('')}
+      <h3>Other resources</h3>${T.links.map(l => `<p><a href="${esc(l[1])}" target="_blank" rel="noopener">${esc(l[0])}</a></p>`).join('')}</section>`;
+  }
+
+  // ---------- modals ----------
+  function openModal(html) { $('#sheet').innerHTML = html; $('#modal').hidden = false; $('#sheet').scrollTop = 0; }
+  function closeModal() { $('#modal').hidden = true; $('#sheet').innerHTML = ''; modalCtx = null; }
+  let modalCtx = null;
+  $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && !(modalCtx && modalCtx.sticky)) closeModal(); });
+
+  function memberModal(isNew) {
+    const m = isNew ? newMember() : M();
+    modalCtx = { kind: 'member', isNew, m };
+    openModal(`<h2>${isNew ? 'Member profile' : 'Edit member'}</h2>
+      <p class="muted small">This prints on the bottom of each checklist.</p>
+      <div class="grid g3">
+        <label>Last name<input id="f_last" value="${esc(m.last)}" autocomplete="family-name"></label>
+        <label>First name<input id="f_first" value="${esc(m.first)}" autocomplete="given-name"></label>
+        <label>M.I.<input id="f_mi" value="${esc(m.mi)}" maxlength="2"></label>
+        <label>CAP grade<select id="f_grade"><option value=""></option>${GRADES.map(g => `<option${g === m.grade ? ' selected' : ''}>${g}</option>`).join('')}</select></label>
+        <label>CAPID<input id="f_capid" value="${esc(m.capid)}" inputmode="numeric"></label>
+        <label>Unit charter no.<input id="f_charter" value="${esc(m.charter)}" placeholder="SER-TN-173"></label>
+        <label>Your initials<input id="f_ini" value="${esc(m.ini)}" maxlength="5" autocapitalize="characters" placeholder="${esc(initialsOf(m).toUpperCase())}"></label>
+      </div>
+      <div class="actions">${!isNew && Object.keys(S.members).length > 1 ? '<button class="btn danger" data-act="delMember" style="margin-right:auto">Delete member</button>' : ''}
+        ${isNew && !M() ? '' : '<button class="btn" data-act="close">Cancel</button>'}<button class="btn primary" data-act="saveMember">Save</button></div>`);
+    if (isNew && !M()) modalCtx.sticky = true;
+  }
+  function saveMember() {
+    const m = modalCtx.m, v = id => $('#' + id).value.trim();
+    m.last = v('f_last'); m.first = v('f_first'); m.mi = v('f_mi').toUpperCase(); m.grade = v('f_grade'); m.capid = v('f_capid');
+    m.charter = v('f_charter').toUpperCase(); m.ini = v('f_ini').toUpperCase();
+    if (!m.last || !m.first) { toast('Enter at least a first and last name.'); return; }
+    const first = !Object.keys(S.members).length;
+    S.members[m.id] = m; S.cur = m.id; save(); closeModal(); route();
+    if (first && !S.help.hide) openHelp();
+  }
+
+  function qualModal(id) {
+    const m = M(), q = id ? m.quals.find(x => x.id === id) : { id: uid(), code: '', name: '', date: '' };
+    modalCtx = { kind: 'qual', q, isNew: !id };
+    openModal(`<h2>${id ? 'Edit' : 'Add'} qualification</h2>
+      <label>Qualification<select id="q_code"><option value=""></option>${Object.keys(QUALS).map(c => `<option value="${c}"${q.code === c ? ' selected' : ''}>${c} — ${esc(QUALS[c])}</option>`).join('')}
+        <option value="OTHER"${q.code === 'OTHER' ? ' selected' : ''}>Other (not on Attachment 1)</option></select></label>
+      <label id="q_nameWrap" style="margin-top:10px" ${q.code === 'OTHER' ? '' : 'hidden'}>Name<input id="q_name" value="${esc(q.name)}"></label>
+      <label style="margin-top:10px">Date earned (from Ops Quals)<input type="date" id="q_date" value="${esc(q.date)}"></label>
+      <div class="actions">${id ? '<button class="btn danger" data-act="delQual" style="margin-right:auto">Remove</button>' : ''}<button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="saveQual">Save</button></div>`);
+    $('#q_code').addEventListener('change', e => { $('#q_nameWrap').hidden = e.target.value !== 'OTHER'; });
+  }
+  function saveQual() {
+    const q = modalCtx.q; q.code = $('#q_code').value; q.name = $('#q_name').value.trim(); q.date = $('#q_date').value;
+    if (!q.code) { toast('Pick a qualification.'); return; }
+    if (!q.date) { toast('Enter the date you earned it.'); return; }
+    const m = M(); if (modalCtx.isNew) m.quals.push(q); save(); closeModal(); rerender();
+  }
+
+  function dutyModal(id) {
+    const ts = TS(M(), $('#app').dataset.track);
+    const d = id ? ts.duty.find(x => x.id === id) : { id: uid(), role: 'Operations Officer', level: 'squadron', unit: M().charter || '', start: '', end: '' };
+    modalCtx = { kind: 'duty', d, ts, isNew: !id };
+    openModal(`<h2>${id ? 'Edit' : 'Add'} duty assignment</h2>
+      <div class="grid">
+        <label class="wide">Duty position<select id="d_role">${['Operations Officer', 'Assistant Operations Officer'].map(r => `<option${d.role === r ? ' selected' : ''}>${r}</option>`).join('')}</select></label>
+        <label>Level<select id="d_level">${ECHELONS.map(l => `<option value="${l}"${d.level === l ? ' selected' : ''}>${cap(l)}</option>`).join('')}</select></label>
+        <label>Unit<input id="d_unit" value="${esc(d.unit)}" placeholder="SER-TN-173"></label>
+        <label>Start date<input type="date" id="d_start" value="${esc(d.start)}"></label>
+        <label>End date<input type="date" id="d_end" value="${esc(d.end)}"></label>
+      </div><p class="muted tiny" style="margin-top:6px">Leave the end date blank if you’re still in this job.</p>
+      <div class="actions">${id ? '<button class="btn danger" data-act="delDuty" style="margin-right:auto">Remove</button>' : ''}<button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="saveDuty">Save</button></div>`);
+  }
+  function saveDuty() {
+    const d = modalCtx.d; d.role = $('#d_role').value; d.level = $('#d_level').value; d.unit = $('#d_unit').value.trim().toUpperCase(); d.start = $('#d_start').value; d.end = $('#d_end').value;
+    if (!d.start) { toast('Enter the start date.'); return; }
+    if (d.end && d.end < d.start) { toast('End date is before the start date.'); return; }
+    if (modalCtx.isNew) modalCtx.ts.duty.push(d); save(); closeModal(); rerender();
+  }
+
+  function itemModal(itemId) {
+    const T = TRACKS[$('#app').dataset.track], lv = T.levels.find(l => l.id === $('#app').dataset.level), m = M(), ts = TS(m, T.id);
+    const it = lv.sections.reduce((a, s) => a || s.items.find(x => x.id === itemId), null);
+    const key = lv.id + '.' + it.id, st = itemState(T, m, ts, lv, it), rec = Object.assign({}, st.rec);
+    modalCtx = { kind: 'item', key, ts, it };
+    const mine = initialsOf(m).toUpperCase(), ojt = (ts.ojtIni || '').toUpperCase();
+    let extra = '';
+    if (st.au) extra += `<div class="auto-box banner ${st.au.met ? 'ok' : st.au.pending ? 'wait' : 'info'}"><b>${st.au.met ? 'Met automatically' : st.au.pending ? 'Counting' : 'Not met yet'}:</b> ${esc(st.au.text)}</div>`;
+    if (it.course) extra += `<label>Course attended<select id="i_course"><option value=""></option>${T.courses.map(c => `<option${rec.course === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>`;
+    if (it.count) {
+      const en = rec.entries || []; extra += '<h3>Log each one</h3>' + Array.from({ length: it.count }, (_, k) => `<div class="grid" style="margin-bottom:8px">
+        <label>#${k + 1} date<input type="date" data-entry-date="${k}" value="${esc((en[k] || {}).date || '')}"></label>
+        <label>Topic<input data-entry-topic="${k}" value="${esc((en[k] || {}).topic || '')}"></label></div>`).join('');
+    }
+    if (st.warn) extra += `<div class="banner wait">⚠ ${esc(st.warn)}</div>`;
+    openModal(`<h2>${esc(lv.name)} — ${esc(sectionOf(lv, it).name.replace(' Requirements', ''))}</h2>
+      <p class="req-full">${esc(it.text)}</p>${it.hint ? `<p class="muted small">${esc(it.hint)}</p>` : ''}
+      ${extra}
+      <h3>Sign-off for the checklist</h3>
+      <div class="grid">
+        <label>Date completed<input type="date" id="i_date" value="${esc(rec.date || '')}"></label>
+        <label>Initials<input id="i_ini" value="${esc(rec.ini || '')}" maxlength="5" autocapitalize="characters"></label>
+      </div>
+      <div class="chips"><button class="chip" data-act="today">Today</button>${mine ? `<button class="chip" data-act="ini" data-v="${esc(mine)}">${esc(mine)} (me)</button>` : ''}${ojt ? `<button class="chip" data-act="ini" data-v="${esc(ojt)}">${esc(ojt)} (OJT)</button>` : ''}</div>
+      ${st.au ? '<p class="muted tiny" style="margin-top:6px">Leave the date blank to use the automatic date. Initials are optional.</p>' : ''}
+      <label style="margin-top:12px">Notes / evidence<textarea id="i_note" placeholder="What you did, where the documentation is…">${esc(rec.note || '')}</textarea></label>
+      <div class="actions">${rec.date || rec.ini ? '<button class="btn danger" data-act="clearItem" style="margin-right:auto">Clear sign-off</button>' : ''}
+        <button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="saveItem">Save</button></div>`);
+  }
+  function sectionOf(lv, it) { return lv.sections.find(s => s.items.indexOf(it) >= 0); }
+  function saveItem(clear) {
+    const { key, ts, it } = modalCtx, rec = Object.assign({}, ts.items[key] || {});
+    rec.note = $('#i_note').value.trim();
+    if (clear) { delete rec.date; delete rec.ini; }
+    else { rec.date = $('#i_date').value; rec.ini = $('#i_ini').value.trim().toUpperCase(); }
+    if (it.course) rec.course = $('#i_course').value;
+    if (it.count) rec.entries = Array.from({ length: it.count }, (_, k) => ({ date: $(`[data-entry-date="${k}"]`).value, topic: $(`[data-entry-topic="${k}"]`).value.trim() }));
+    if (it.course && rec.date && !rec.course) { toast('Pick which course you attended.'); return; }
+    Object.keys(rec).forEach(k => { if (rec[k] === '' || rec[k] == null) delete rec[k]; });
+    if (Object.keys(rec).length) ts.items[key] = rec; else delete ts.items[key];
+    save(); closeModal(); rerender();
+  }
+
+  // ---------- signature pad ----------
+  function sigModal() {
+    modalCtx = { kind: 'sig', sticky: true };
+    openModal(`<h2>Commander’s signature</h2><p class="muted small">Sign with a finger, stylus or mouse.</p>
+      <canvas class="pad" id="pad"></canvas>
+      <div class="actions"><button class="btn" data-act="padClear" style="margin-right:auto">Clear</button><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="padSave">Use signature</button></div>`);
+    const pad = $('#pad'), ctx = pad.getContext('2d'); let drawing = false, last = null, inked = false, b = null;
+    function size() { const r = pad.getBoundingClientRect(), dpr = Math.max(devicePixelRatio || 1, 2); pad.width = Math.round(r.width * dpr); pad.height = Math.round(r.height * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0d1d4f'; ctx.fillStyle = '#0d1d4f'; inked = false; b = null; }
+    const pt = e => { const r = pad.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    const grow = p => { const w = 6; if (!b) b = { x0: p.x - w, y0: p.y - w, x1: p.x + w, y1: p.y + w }; else { b.x0 = Math.min(b.x0, p.x - w); b.y0 = Math.min(b.y0, p.y - w); b.x1 = Math.max(b.x1, p.x + w); b.y1 = Math.max(b.y1, p.y + w); } };
+    pad.addEventListener('pointerdown', e => { e.preventDefault(); pad.setPointerCapture(e.pointerId); drawing = true; last = pt(e); grow(last); ctx.beginPath(); ctx.arc(last.x, last.y, 1.3, 0, 7); ctx.fill(); inked = true; });
+    pad.addEventListener('pointermove', e => {
+      if (!drawing) return; e.preventDefault();
+      for (const ev of (e.getCoalescedEvents ? e.getCoalescedEvents() : [e])) { const p = pt(ev); ctx.lineWidth = 2.6; ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; grow(p); }
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => pad.addEventListener(t, () => { drawing = false; }));
+    requestAnimationFrame(size);
+    modalCtx.clear = size;
+    modalCtx.take = () => {
+      if (!inked) return null;
+      const dpr = pad.width / pad.getBoundingClientRect().width;
+      const x = Math.max(0, Math.floor(b.x0 * dpr)), y = Math.max(0, Math.floor(b.y0 * dpr));
+      const w = Math.min(pad.width - x, Math.ceil((b.x1 - b.x0) * dpr)), h = Math.min(pad.height - y, Math.ceil((b.y1 - b.y0) * dpr));
+      const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(pad, x, y, w, h, 0, 0, w, h);
+      return c.toDataURL('image/png');
+    };
+  }
+
+  // ---------- help ----------
+  const HELP = [
+    ['Your profile', 'Your name, grade, CAPID and unit charter number print on the bottom of each official checklist. Tap <b>Edit</b> on the home screen to change them.'],
+    ['PD levels and qualifications', 'On the home screen, enter the dates you completed each Professional Development level and add the ES / aircrew qualifications you hold (with the date earned from Ops Quals). Requirements like “Complete Level I” or “hold a qualification for 18 months” check themselves from these.'],
+    ['Start a track', 'Tap a specialty track. In <b>Track setup</b>, enter the date you started it, your OJT supervisor, and (later) each rating date your commander awards in eServices. Under <b>Duty assignments</b>, add your Ops Officer / Assistant Ops Officer jobs — service time is counted from these.'],
+    ['Sign off requirements', 'Tap any requirement to enter the date, initials (yours or your OJT supervisor’s) and notes. A green check means done. An amber clock means a time requirement is counting down — it shows the date it will be met.'],
+    ['Print the checklist', 'At the bottom of each level, tap <b>Preview</b>, <b>Download</b>, <b>Print</b> or <b>Share</b> to get the official checklist filled in. Your commander can sign on screen. Use <b>Save backup</b> on the home screen now and then — your records live only on this device.']
+  ];
+  let helpStep = 0;
+  function openHelp() { helpStep = 0; modalCtx = { kind: 'help' }; drawHelp(); }
+  function drawHelp() {
+    const [t, b] = HELP[helpStep], last = helpStep === HELP.length - 1;
+    openModal(`<div class="step-label">Step ${helpStep + 1} of ${HELP.length}</div><h2 style="margin-top:4px">${t}</h2><p>${b}</p>
+      <label class="chk"><input type="checkbox" id="helpHide" ${S.help.hide ? 'checked' : ''}> Don’t show this automatically</label>
+      <div class="actions"><button class="btn" data-act="helpBack" ${helpStep ? '' : 'hidden'}>Back</button>
+      <button class="btn primary" data-act="${last ? 'helpDone' : 'helpNext'}">${last ? 'Done' : 'Next'}</button></div>`);
+    modalCtx = { kind: 'help' };
+  }
+
+  // ---------- PDF ----------
+  const tplCache = {};
+  async function template(T) {
+    if (!tplCache[T.id]) { const r = await fetch(T.pdfFile); if (!r.ok) throw new Error('could not load the blank checklist'); tplCache[T.id] = await r.arrayBuffer(); }
+    return tplCache[T.id];
+  }
+  async function buildPdf(T, m, ts, levels) {
+    const { PDFDocument, StandardFonts, rgb } = PDFLib;
+    const src = await PDFDocument.load(await template(T));
+    const out = await PDFDocument.create();
+    out.setTitle(T.pub + ' ' + T.title + ' Training Checklist — ' + fullName(m));
+    const font = await out.embedFont(StandardFonts.Helvetica);
+    const ink = rgb(0.05, 0.11, 0.36);
+    const pages = await out.copyPages(src, levels.map(l => l.pdf.page));
+    for (let k = 0; k < levels.length; k++) {
+      const lv = levels[k], pg = out.addPage(pages[k]), H = pg.getHeight(), P = lv.pdf, X1 = 575.3;
+      const text = (s, x, topY, size = 10, maxW = 999) => {
+        if (!s) return; let sz = size; while (sz > 6 && font.widthOfTextAtSize(s, sz) > maxW) sz -= 0.5;
+        pg.drawText(s, { x, y: H - topY, size: sz, font, color: ink });
+      };
+      lv.sections.forEach(sec => sec.items.forEach(it => {
+        const st = itemState(T, m, ts, lv, it); if (!st.done) return;
+        const s = [st.ini, fmt(st.date)].filter(Boolean).join('  ');
+        (P.rows[it.id] || []).forEach(([top, bot]) => {
+          let sz = 9; const w = X1 - P.cellX - 6; while (sz > 6 && font.widthOfTextAtSize(s, sz) > w) sz -= 0.5;
+          const tw = font.widthOfTextAtSize(s, sz);
+          pg.drawText(s, { x: P.cellX + (X1 - P.cellX - tw) / 2, y: H - (top + bot) / 2 - sz * 0.35, size: sz, font, color: ink });
+        });
+      }));
+      const n = P.nameTop;
+      text(fullName(m), 124, n + 6.8, 11, 440);
+      text(m.grade, 89, n + 27.5 + 6.8, 10, 72);
+      text(m.capid, 213, n + 27.5 + 6.8, 10, 82);
+      text(m.charter, 405, n + 27.5 + 6.8, 10, 158);
+      const cmd = ts.cmd[lv.id] || {};
+      if (cmd.sig) {
+        const img = await out.embedPng(cmd.sig), maxW = 290, maxH = 30, sc = Math.min(maxW / img.width, maxH / img.height);
+        pg.drawImage(img, { x: 40, y: H - (n + 53 + 10.2), width: img.width * sc, height: img.height * sc });
+      }
+      if (cmd.date) text(fmt(cmd.date), 400, n + 53 + 6.8, 10.5, 160);
+    }
+    return out.save();
+  }
+  function canShareFiles() {
+    try { return !!(navigator.canShare && navigator.canShare({ files: [new File([new Uint8Array(1)], 'x.pdf', { type: 'application/pdf' })] })); } catch (e) { return false; }
+  }
+  const blobUrl = (b, type = 'application/pdf') => URL.createObjectURL(new Blob([b], { type }));
+  async function pdfAction(mode, all) {
+    const T = TRACKS[$('#app').dataset.track], m = M(), ts = TS(m, T.id);
+    const levels = all ? T.levels : [T.levels.find(l => l.id === $('#app').dataset.level)];
+    const bytes = await buildPdf(T, m, ts, levels);
+    const name = (T.pub + '_' + (all ? 'All-Levels' : levels[0].name) + '_Checklist_' + (m.last || 'member')).replace(/[^\w.-]+/g, '-') + '.pdf';
+    const file = () => new File([bytes], name, { type: 'application/pdf' });
+    const share = async () => { try { await navigator.share({ files: [file()], title: name }); } catch (e) { if (e.name !== 'AbortError') toast('Sharing was blocked — tap again.'); } };
+    const download = () => { const a = document.createElement('a'); a.href = blobUrl(bytes); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
+    if (mode === 'share') return share();
+    if (mode === 'download') { if (isIOS && standalone && canShareFiles()) return share(); return download(); }
+    if (mode === 'print') {
+      if (isIOS || isAndroid) { if (canShareFiles()) { toast('Choose “Print” in the share sheet.'); return share(); } open(blobUrl(bytes), '_blank'); return; }
+      const url = blobUrl(bytes); let fr = $('#printFrame'); if (fr) fr.remove();
+      fr = document.createElement('iframe'); fr.id = 'printFrame'; fr.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;';
+      fr.onload = () => setTimeout(() => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch (e) { open(url, '_blank'); } }, 300);
+      fr.src = url; document.body.appendChild(fr); return;
+    }
+    if (isAndroid) return download();
+    modalCtx = { kind: 'pv' };
+    openModal(`<h2>${esc(levels[0].name)} checklist</h2><iframe class="pv-frame" src="${blobUrl(bytes)}" title="Checklist preview"></iframe>
+      <div class="actions"><button class="btn" data-act="close">Close</button></div>`);
+  }
+
+  // ---------- backup ----------
+  function exportBackup() {
+    const data = JSON.stringify(S, null, 1), name = 'specialty-tracks-backup-' + today() + '.json';
+    const f = new File([data], name, { type: 'application/json' });
+    if (isIOS && navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], title: name }).catch(() => {}); return; }
+    const a = document.createElement('a'); a.href = blobUrl(data, 'application/json'); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  }
+  $('#importFile').addEventListener('change', async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try {
+      const d = JSON.parse(await f.text()); if (!d || !d.members) throw new Error('not a backup file');
+      const n = Object.keys(d.members).length;
+      if (!confirm('Restore ' + n + ' member record' + (n === 1 ? '' : 's') + ' from this backup? Members with the same record on this device will be replaced.')) return;
+      Object.assign(S.members, d.members); if (!S.cur || !S.members[S.cur]) S.cur = d.cur || Object.keys(d.members)[0];
+      S.help = Object.assign({}, d.help, S.help); save(); location.hash = '#/'; route(); toast('Backup restored.');
+    } catch (err) { toast('Could not read that file: ' + err.message); }
+  });
+
+  // ---------- events ----------
+  const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { console.error(e); toast('Something went wrong: ' + e.message); } };
+  document.addEventListener('click', guard(async e => {
+    const t = e.target.closest('[data-act]'); if (!t) return;
+    const act = t.dataset.act;
+    switch (act) {
+      case 'close': closeModal(); break;
+      case 'addMember': memberModal(true); break;
+      case 'editMember': memberModal(false); break;
+      case 'saveMember': saveMember(); break;
+      case 'delMember': {
+        const m = M(); if (!confirm('Delete ' + shortName(m) + ' and all their training records from this device?')) return;
+        delete S.members[m.id]; S.cur = Object.keys(S.members)[0] || null; save(); closeModal(); location.hash = '#/'; route(); break;
+      }
+      case 'addQual': qualModal(); break;
+      case 'editQual': qualModal(t.dataset.id); break;
+      case 'saveQual': saveQual(); break;
+      case 'delQual': { const m = M(); m.quals = m.quals.filter(q => q !== modalCtx.q); save(); closeModal(); rerender(); break; }
+      case 'addDuty': dutyModal(); break;
+      case 'editDuty': dutyModal(t.dataset.id); break;
+      case 'saveDuty': saveDuty(); break;
+      case 'delDuty': { const ts = modalCtx.ts; ts.duty = ts.duty.filter(d => d !== modalCtx.d); save(); closeModal(); rerender(); break; }
+      case 'item': itemModal(t.dataset.item); break;
+      case 'today': $('#i_date').value = today(); break;
+      case 'ini': $('#i_ini').value = t.dataset.v; if (!$('#i_date').value && !(modalCtx.it.auto)) $('#i_date').value = today(); break;
+      case 'saveItem': saveItem(false); break;
+      case 'clearItem': saveItem(true); break;
+      case 'pub': { const ts = TS(M(), $('#app').dataset.track), k = t.dataset.pub; if (ts.pubs[k]) delete ts.pubs[k]; else ts.pubs[k] = today(); save(); rerender(); break; }
+      case 'sign': sigModal(); break;
+      case 'padClear': modalCtx.clear(); break;
+      case 'padSave': {
+        const img = modalCtx.take(); if (!img) { toast('Sign first, or tap Cancel.'); return; }
+        const ts = TS(M(), $('#app').dataset.track), lv = $('#app').dataset.level, c = ts.cmd[lv] = ts.cmd[lv] || {};
+        c.sig = img; if (!c.date) c.date = today(); save(); closeModal(); rerender(); break;
+      }
+      case 'clearSig': { const ts = TS(M(), $('#app').dataset.track); delete (ts.cmd[$('#app').dataset.level] || {}).sig; save(); rerender(); break; }
+      case 'pdf': await pdfAction(t.dataset.mode, !!t.dataset.all); break;
+      case 'export': exportBackup(); break;
+      case 'import': $('#importFile').click(); break;
+      case 'helpNext': helpStep++; drawHelp(); break;
+      case 'helpBack': helpStep--; drawHelp(); break;
+      case 'helpDone': closeModal(); break;
+    }
+  }));
+  document.addEventListener('change', e => {
+    const t = e.target, m = M();
+    if (t.id === 'helpHide') { S.help.hide = t.checked; save(); return; }
+    if (t.id === 'switchMember') { S.cur = t.value; save(); route(); return; }
+    if (!m) return;
+    if (t.dataset.pd) { if (t.value) m.pd[t.dataset.pd] = t.value; else delete m.pd[t.dataset.pd]; save(); return; }
+    const tid = $('#app').dataset.track; if (!tid) return;
+    const ts = TS(m, tid);
+    if (t.dataset.ts) { ts[t.dataset.ts] = t.dataset.ts === 'ojtIni' ? t.value.trim().toUpperCase() : t.value.trim(); save(); rerender(); }
+    else if (t.dataset.award) { if (t.value) ts.awards[t.dataset.award] = t.value; else delete ts.awards[t.dataset.award]; save(); rerender(); }
+    else if (t.dataset.cmd) { const c = ts.cmd[$('#app').dataset.level] = ts.cmd[$('#app').dataset.level] || {}; c.date = t.value; save(); }
+  });
+  $('#helpBtn').addEventListener('click', openHelp);
+  addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden && !(modalCtx && modalCtx.sticky)) closeModal(); });
+
+  let tt;
+  function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; }, 3400); }
+
+  // ---------- install ----------
+  let deferred = null; const ib = $('#installBtn');
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; ib.hidden = false; });
+  ib.addEventListener('click', async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; ib.hidden = true; });
+  try { if (isIOS && !standalone && !localStorage.getItem('ios-hint-closed')) $('#iosHint').hidden = false; } catch (e) {}
+  $('#iosHintClose').addEventListener('click', () => { $('#iosHint').hidden = true; try { localStorage.setItem('ios-hint-closed', '1'); } catch (e) {} });
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+
+  // first run
+  route();
+  if (!M()) memberModal(true);
+  else if (!S.help.hide) openHelp();
+  // test hook
+  window.__ST = { evalAuto, itemState, addMonths, buildPdf, get S() { return S; } };
+})();
