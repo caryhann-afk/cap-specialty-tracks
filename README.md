@@ -17,20 +17,17 @@ Installable web app (PWA) for Civil Air Patrol senior members to track specialty
 - Fills in the official Technician / Senior / Master Level Training Checklist (initials + dates, name, grade, CAPID, unit, optional commander signature and date) — preview, download, print, share
 - Several members on one device (for OJT supervisors), backup/restore to a JSON file
 - Works offline; data is kept on the device (localStorage)
-- Phone ↔ computer sync with a 20-character sync code (Cloudflare Pages Function + Workers KV)
+- Phone ↔ computer sync with a 20-character sync code (Worker + Workers KV)
 
 ## Adding a track
 1. Put the track's checklist pages in `public/tracks/<id>-checklists.pdf`.
 2. Copy `public/tracks/ops.js` to `public/tracks/<id>.js` and replace the requirements and row positions (`pdf.rows` = [top, bottom] in PDF points from the top of the page).
 3. Add `<script src="tracks/<id>.js"></script>` to `public/index.html` and list both files in `public/sw.js`.
 
-## Deploy (Cloudflare Pages, connected to GitHub)
-Static files only — no build step. Build command: none. Build output directory: `public`. Every push to `main` redeploys.
-
-## Sync setup (one time)
-`functions/api/sync/[key].js` runs as a Cloudflare Pages Function. It needs a Workers KV namespace bound to the Pages project:
-Workers & Pages → KV → create namespace `cap-specialty-tracks-sync`; then the Pages project → Settings → Bindings → Add → KV namespace,
-variable name `SYNC`, pick that namespace; then redeploy. Without it the app still works, but sync shows "KV binding SYNC is missing".
+## Deploy (Cloudflare Worker with static assets, connected to GitHub)
+`wrangler.jsonc` serves `public/` as static assets and runs `worker/index.js` for the sync API at `/api/sync/<code>`.
+The sync data lives in the Workers KV namespace `cap-specialty-tracks-sync`, bound as `SYNC` in `wrangler.jsonc`.
+Every push to `main` redeploys.
 
 ## Updating
 When you change any file in `public/`, bump `VERSION` in `public/sw.js` so installed copies refresh.

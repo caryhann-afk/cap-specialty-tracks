@@ -1,0 +1,13 @@
+{
+  // Cloudflare Worker: serves the app from /public and the sync API from worker/index.js
+  "name": "cap-specialty-tracks",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-11-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "kv_namespaces": [
+    { "binding": "SYNC", "id": "6ec8a8c5fb5545f38ac14d4e64472f9d" }
+  ]
+}

@@ -585,7 +585,7 @@
       <div class="actions"><button class="btn" data-act="close">Close</button></div>`);
   }
 
-  // ---------- phone <-> computer sync (Cloudflare Pages Function + KV, see functions/api/sync) ----------
+  // ---------- phone <-> computer sync (Worker + KV, see worker/sync.js) ----------
   // The sync code is the only key to the records: anyone with it can see them, so keep it to yourself.
   const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'.replace('L', '');
   let syncTimer = null, syncing = false, pendingRender = false, syncMsg = '';
