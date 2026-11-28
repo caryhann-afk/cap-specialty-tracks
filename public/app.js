@@ -147,10 +147,18 @@
     return st;
   }
   function levelName(T, id) { const l = T.levels.find(x => x.id === id); return l ? l.name : id; }
+  // A section with "pick" (e.g. "complete any 5 of the 7 tasks") counts as done once that many items are done.
+  function sectionProgress(T, m, ts, lv, sec) {
+    const done = sec.items.filter(it => itemState(T, m, ts, lv, it).done).length, need = sec.pick ? Math.min(sec.pick, sec.items.length) : sec.items.length;
+    return { done, need, met: Math.min(done, need) };
+  }
   function levelProgress(T, m, ts, lv) {
-    let n = 0, d = 0; lv.sections.forEach(s => s.items.forEach(it => { n++; if (itemState(T, m, ts, lv, it).done) d++; }));
+    let n = 0, d = 0; lv.sections.forEach(sec => { const p = sectionProgress(T, m, ts, lv, sec); n += p.need; d += p.met; });
     return { n, d, pct: n ? Math.round(d / n * 100) : 0 };
   }
+  // Tracks in pamphlet order; the member's chosen tracks (old profiles: any track they've started, else Operations)
+  const TRACK_LIST = Object.values(TRACKS).sort((a, b) => { const k = t => t.pub.replace(/[^\d-]/g, '').split('-').map(Number); const x = k(a), y = k(b); return (x[0] - y[0]) || ((x[1] || 0) - (y[1] || 0)) || a.title.localeCompare(b.title); });
+  function chosen(m) { if (!Array.isArray(m.sel)) m.sel = Object.keys(m.tracks || {}).filter(id => TRACKS[id]); return m.sel.filter(id => TRACKS[id]); }
   function workingLevel(T, ts) { return T.levels.find(l => !ts.awards[l.id]) || T.levels[T.levels.length - 1]; }
 
   // ---------- routing / render ----------
@@ -176,7 +184,8 @@
       <input type="date" style="max-width:190px;margin:0" data-pd="${l}" value="${esc(m.pd[l] || '')}" aria-label="Level ${ROMAN[l]} completed"></div>`).join('');
     const qualRows = m.quals.length ? m.quals.slice().sort((a, b) => (a.date || '') < (b.date || '') ? -1 : 1).map(q => `<div class="list-row"><div class="grow"><b>${esc(q.code === 'OTHER' ? q.name : q.code)}</b> <span class="muted small">${esc(q.code === 'OTHER' ? '' : QUALS[q.code] || '')}</span><div class="tiny muted">Earned ${esc(fmt(q.date)) || '—'}</div></div>
       <button class="link-btn" data-act="editQual" data-id="${q.id}">Edit</button></div>`).join('') : '<p class="muted small">None yet. Add the ES / aircrew qualifications you hold — several track requirements check these automatically.</p>';
-    const trackCards = Object.values(TRACKS).map(T => {
+    const mine = chosen(m).map(id => TRACKS[id]);
+    const trackCards = !mine.length ? '<p class="muted small">You haven\u2019t picked a specialty track yet. Tap <b>Choose tracks</b> to pick the ones you\u2019re working on.</p>' : mine.map(T => {
       const ts = m.tracks[T.id];
       if (!ts) return `<a class="track-card" href="#/t/${T.id}"><span class="badge">${esc(T.code)}</span><span class="track-text"><b>${esc(T.title)}</b><span class="muted small">${esc(T.pub)} · Not started — tap to begin</span></span><span class="chev">›</span></a>`;
       const lv = workingLevel(T, ts), p = levelProgress(T, m, ts, lv);
@@ -194,8 +203,7 @@
         ${others.length ? `<label style="margin-top:12px">Switch member<select id="switchMember"><option value="${m.id}">${esc(shortName(m))}</option>${others.map(o => `<option value="${o.id}">${esc(shortName(o))}</option>`).join('')}</select></label>` : ''}
       </section>
       ${syncCard()}
-      <section class="card"><div class="card-head"><h2>Specialty tracks</h2></div>${trackCards}
-        <p class="muted tiny" style="margin:10px 0 0">More specialty tracks will be added here.</p></section>
+      <section class="card"><div class="card-head"><h2>My specialty tracks</h2><button class="btn sm" data-act="pickTracks">Choose tracks</button></div>${trackCards}</section>
       <section class="card"><div class="card-head"><h2>Professional Development</h2></div>
         <p class="muted small">Enter the date you completed each level.</p><div class="list">${pdRows}</div></section>
       <section class="card"><div class="card-head"><h2>ES / aircrew qualifications</h2><button class="btn sm" data-act="addQual">+ Add</button></div><div class="list">${qualRows}</div></section>
@@ -208,20 +216,20 @@
 
   function renderTrack(T, lvId) {
     const m = M(), isNew = !m.tracks[T.id], ts = TS(m, T.id); if (isNew) save();
-    const tab = lvId === 'reading' ? 'reading' : (T.levels.find(l => l.id === lvId) || workingLevel(T, ts)).id;
+    const tab = lvId === 'reading' && T.pubs ? 'reading' : (T.levels.find(l => l.id === lvId) || workingLevel(T, ts)).id;
     const tabs = T.levels.map(l => {
       const p = levelProgress(T, m, ts, l), aw = ts.awards[l.id];
       return `<a class="tab${tab === l.id ? ' on' : ''}" href="#/t/${T.id}/${l.id}">${esc(l.name)}<small>${aw ? 'Awarded ✓' : p.d + '/' + p.n}</small></a>`;
-    }).join('') + `<a class="tab${tab === 'reading' ? ' on' : ''}" href="#/t/${T.id}/reading">Reading<small>${countPubs(T, ts)}</small></a>`;
+    }).join('') + (T.pubs ? `<a class="tab${tab === 'reading' ? ' on' : ''}" href="#/t/${T.id}/reading">Reading<small>${countPubs(T, ts)}</small></a>` : '');
     const dutyRows = ts.duty.length ? ts.duty.slice().sort((a, b) => a.start < b.start ? -1 : 1).map(d => `<div class="list-row"><div class="grow"><b>${esc(d.role)}</b> <span class="pill">${esc(cap(d.level))}</span>
       <div class="tiny muted">${esc(d.unit || '')}${d.unit ? ' · ' : ''}${esc(fmt(d.start))} – ${d.end ? esc(fmt(d.end)) : 'present'}</div></div>
       <button class="link-btn" data-act="editDuty" data-id="${d.id}">Edit</button></div>`).join('')
-      : '<p class="muted small">Add each Operations Officer or Assistant Operations Officer assignment (with its level). The service-time requirements are worked out from these.</p>';
+      : `<p class="muted small">Add each ${esc(T.title)} (or assistant) assignment with its level, so your service time is on record.${T.id === 'ops' ? ' The service-time requirements are worked out from these.' : ''}</p>`;
     $('#app').innerHTML = `
       <a class="back" href="#/">‹ Home</a>
       <section class="card"><div class="card-head"><div><div class="muted tiny">${esc(T.pub)} · ${esc(T.rev)}</div><h2>${esc(T.title)} Specialty Track</h2></div></div>
         <details id="setup" ${(setupOpen == null ? !ts.enrolled : setupOpen) ? 'open' : ''}><summary style="min-height:44px;display:flex;align-items:center;font-weight:700;cursor:pointer">Track setup</summary>
-        <p class="muted small">${esc(T.prereq)}</p>
+        ${T.prereq ? `<p class="muted small">${esc(T.prereq)}</p>` : ''}
         <div class="grid g4">
           <label class="wide">Date you started this track<input type="date" data-ts="enrolled" value="${esc(ts.enrolled)}"></label>
           ${T.levels.map(l => `<label>${esc(l.name)} rating awarded<input type="date" data-award="${l.id}" value="${esc(ts.awards[l.id] || '')}"></label>`).join('')}
@@ -231,7 +239,7 @@
         <p class="muted tiny" style="margin:8px 0 0">Enter a rating date only after your commander has awarded it in eServices.</p></details>
       </section>
       <section class="card"><div class="card-head"><h2>Duty assignments</h2><button class="btn sm" data-act="addDuty">+ Add</button></div><div class="list">${dutyRows}</div></section>
-      <nav class="tabs">${tabs}</nav>
+      <nav class="tabs" style="grid-template-columns:repeat(${T.levels.length + (T.pubs ? 1 : 0)},1fr)">${tabs}</nav>
       <div id="levelPane">${tab === 'reading' ? readingPane(T, ts) : levelPane(T, m, ts, T.levels.find(l => l.id === tab))}</div>`;
     $('#app').dataset.track = T.id; $('#app').dataset.level = tab;
   }
@@ -243,11 +251,11 @@
   function levelPane(T, m, ts, lv) {
     const i = T.levels.indexOf(lv), prev = T.levels[i - 1], p = levelProgress(T, m, ts, lv);
     let banner = '';
-    if (ts.awards[lv.id]) banner = `<div class="banner ok"><b>${esc(lv.name)} rating awarded ${esc(fmt(ts.awards[lv.id]))}.</b> ${esc(lv.award)}.</div>`;
+    if (ts.awards[lv.id]) banner = `<div class="banner ok"><b>${esc(lv.name)} rating awarded ${esc(fmt(ts.awards[lv.id]))}.</b>${lv.award ? ' ' + esc(lv.award) + '.' : ''}</div>`;
     else if (prev && !ts.awards[prev.id]) banner = `<div class="banner info">You can log ${esc(lv.name)} work now, but this rating can’t be awarded until your ${esc(prev.name)} rating is awarded.</div>`;
     else if (p.d === p.n) banner = `<div class="banner ok"><b>All ${p.n} requirements met.</b> Tell your OJT supervisor and unit commander. The commander reviews you and awards the rating in eServices (specialty track administration module). Then enter the award date in Track setup.</div>`;
     const secs = lv.sections.map(sec => {
-      let sd = 0;
+      let sd = 0; const sp = sectionProgress(T, m, ts, lv, sec);
       const rows = sec.items.map(it => {
         const st = itemState(T, m, ts, lv, it); if (st.done) sd++;
         let dot = '', sub = '', sc = '';
@@ -262,16 +270,17 @@
         const note = st.rec.note ? `<span class="req-sub">📝 ${esc(st.rec.note.length > 90 ? st.rec.note.slice(0, 90) + '…' : st.rec.note)}</span>` : '';
         return `<button class="req" data-act="item" data-item="${it.id}">${dot}<span class="req-text">${esc(it.text)}<span class="req-sub ${sc}">${esc(sub)}</span>${warn}${note}</span></button>`;
       }).join('');
-      return `<div class="sec-title"><span>${esc(sec.name)}</span><span>${sd}/${sec.items.length}</span></div>${rows}`;
+      const cnt = sec.pick ? `${Math.min(sp.done, sp.need)}/${sp.need} needed` : `${sd}/${sec.items.length}`;
+      return `<div class="sec-title"><span>${esc(sec.name)}</span><span${sp.met === sp.need ? ' style="color:var(--ok)"' : ''}>${cnt}</span></div>${sec.pick ? `<p class="muted tiny" style="margin:0 0 4px">Complete ${sp.need} of these ${sec.items.length}.</p>` : ''}${rows}`;
     }).join('');
     const cmd = ts.cmd[lv.id] || {};
     return `<section class="card">${banner}
         <div class="card-head"><h2>${esc(lv.name)} rating</h2><span class="pill${p.d === p.n ? ' ok' : ''}">${p.pct}%</span></div>
         <div class="bar${p.d === p.n ? ' done' : ''}"><span style="width:${p.pct}%"></span></div>
-        <p class="muted tiny" style="margin:6px 0 0">Earns: ${esc(lv.award)}</p>
+        ${lv.award ? `<p class="muted tiny" style="margin:6px 0 0">Earns: ${esc(lv.award)}</p>` : ''}
         ${secs}</section>
       <section class="card"><div class="card-head"><h2>Official checklist</h2></div>
-        <p class="muted small">Fills in the ${esc(T.pub)} ${esc(lv.name)} Level Training Checklist with your initials and dates, name, grade, CAPID and unit.</p>
+        <p class="muted small">${T.pdfFile && lv.pdf ? `Fills in the official ${esc(T.pub)} ${esc(lv.name)} checklist with your initials and dates, name, grade, CAPID and unit.` : `${esc(T.pub)} has no fill-in checklist, so this makes a ${esc(lv.name)} training record listing every requirement with your initials and dates, ready for your commander to sign.`}</p>
         <h3>Commander’s signature (optional)</h3>
         <button class="sig-box" data-act="sign" aria-label="Commander signature">${cmd.sig ? `<img src="${cmd.sig}" alt="Signature">` : '<span class="muted small">Tap for the commander to sign</span>'}</button>
         <div class="grid" style="margin-top:8px"><label>Signature date<input type="date" data-cmd="date" value="${esc(cmd.date || '')}"></label>
@@ -279,7 +288,7 @@
         <div class="row-btns" style="margin-top:14px"><button class="btn primary" data-act="pdf" data-mode="preview">Preview</button>
           <button class="btn" data-act="pdf" data-mode="download">Download</button><button class="btn" data-act="pdf" data-mode="print">Print</button>
           ${canShareFiles() ? '<button class="btn" data-act="pdf" data-mode="share">Share</button>' : ''}
-          <button class="btn" data-act="pdf" data-mode="download" data-all="1">All 3 checklists</button></div>
+          <button class="btn" data-act="pdf" data-mode="download" data-all="1">All ${T.levels.length} levels</button></div>
       </section>`;
   }
 
@@ -327,6 +336,17 @@
     else if (t === wing && wing.value && !reg.value) { reg.value = regionOfWing(wing.value); wing.innerHTML = wingOptions(reg.value, wing.value); }
     const v = charterValue(px); $('#' + px + '_chHint').textContent = v ? '— prints as ' + v : '';
   }
+  function trackChecks(sel) {
+    return `<div class="list" style="max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:0 10px">${TRACK_LIST.map(T => `<label class="chk" style="color:var(--ink);border-top:1px solid var(--line);margin:0;padding:6px 0"><input type="checkbox" data-pick="${T.id}" ${sel.indexOf(T.id) >= 0 ? 'checked' : ''}>
+      <span><b>${esc(T.title)}</b><br><span class="muted tiny">${esc(T.pub)} \u00b7 ${esc(T.rev)}</span></span></label>`).join('')}</div>`;
+  }
+  const readChecks = () => Array.from(document.querySelectorAll('[data-pick]')).filter(c => c.checked).map(c => c.dataset.pick);
+  function pickModal() {
+    const m = M(); modalCtx = { kind: 'pick' };
+    openModal(`<h2>Choose specialty tracks</h2><p class="muted small">Check every track you\u2019re working on. Unchecking one hides it from your home screen; anything you already logged in it is kept.</p>
+      ${trackChecks(chosen(m))}
+      <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="savePick">Save</button></div>`);
+  }
   function memberModal(isNew) {
     const m = isNew ? newMember() : M();
     modalCtx = { kind: 'member', isNew, m };
@@ -341,6 +361,7 @@
         <label>Your initials<input id="f_ini" value="${esc(m.ini)}" maxlength="5" autocapitalize="characters" placeholder="${esc(initialsOf(m).toUpperCase())}"></label>
       </div>
       ${charterFields('f', 'Unit charter no.', m.charter)}
+      ${isNew ? `<h3>Specialty tracks you\u2019re working on</h3>${trackChecks([])}<p class="muted tiny" style="margin-top:6px">You can change these any time with <b>Choose tracks</b> on the home screen.</p>` : ''}
       <div class="actions">${!isNew && Object.keys(S.members).length > 1 ? '<button class="btn danger" data-act="delMember" style="margin-right:auto">Delete member</button>' : ''}
         ${isNew && !M() ? '' : '<button class="btn" data-act="close">Cancel</button>'}<button class="btn primary" data-act="saveMember">Save</button></div>`);
     charterChanged($('#f_sq'));
@@ -349,7 +370,8 @@
   function saveMember() {
     const m = modalCtx.m, v = id => $('#' + id).value.trim();
     m.last = v('f_last'); m.first = v('f_first'); m.mi = v('f_mi').toUpperCase(); m.grade = v('f_grade'); m.capid = v('f_capid');
-    m.charter = charterValue('f'); m.ini = v('f_ini').toUpperCase();
+    m.charter = charterValue('f');
+    if (modalCtx.isNew) m.sel = readChecks(); m.ini = v('f_ini').toUpperCase();
     if (!m.last || !m.first) { toast('Enter at least a first and last name.'); return; }
     const first = !Object.keys(S.members).length;
     S.members[m.id] = m; S.cur = m.id; save(); closeModal(); route();
@@ -513,42 +535,100 @@
     if (!tplCache[T.id]) { const r = await fetch(T.pdfFile); if (!r.ok) throw new Error('could not load the blank checklist'); tplCache[T.id] = await r.arrayBuffer(); }
     return tplCache[T.id];
   }
+  // Each level's checklist layout: cells = where each requirement's initials/date go; fields = name, grade, CAPID, charter, signature, date.
+  // Positions are PDF points measured from the TOP of the page; the Operations track uses the original compact form.
+  function layout(lv) {
+    const P = lv.pdf; if (!P) return null;
+    if (P.cells) return P;
+    const cells = {}; Object.keys(P.rows).forEach(id => { cells[id] = P.rows[id].map(([t, b]) => [0, t, b, P.cellX, 575.3]); });
+    const n = P.nameTop;
+    return { pages: [P.page], local: true, cells, fields: { name: [0, 124, n + 6.8], grade: [0, 89, n + 34.3], capid: [0, 213, n + 34.3], charter: [0, 405, n + 34.3], sig: [0, 40, n + 63.2, 290], date: [0, 400, n + 59.8] } };
+  }
   async function buildPdf(T, m, ts, levels) {
     const { PDFDocument, StandardFonts, rgb } = PDFLib;
-    const src = await PDFDocument.load(await template(T));
     const out = await PDFDocument.create();
     out.setTitle(T.pub + ' ' + T.title + ' Training Checklist — ' + fullName(m));
-    const font = await out.embedFont(StandardFonts.Helvetica);
+    const font = await out.embedFont(StandardFonts.Helvetica), bold = await out.embedFont(StandardFonts.HelveticaBold);
     const ink = rgb(0.05, 0.11, 0.36);
-    const pages = await out.copyPages(src, levels.map(l => l.pdf.page));
-    for (let k = 0; k < levels.length; k++) {
-      const lv = levels[k], pg = out.addPage(pages[k]), H = pg.getHeight(), P = lv.pdf, X1 = 575.3;
-      const text = (s, x, topY, size = 10, maxW = 999) => {
-        if (!s) return; let sz = size; while (sz > 6 && font.widthOfTextAtSize(s, sz) > maxW) sz -= 0.5;
-        pg.drawText(s, { x, y: H - topY, size: sz, font, color: ink });
+    const src = T.pdfFile ? await PDFDocument.load(await template(T)) : null;
+    for (const lv of levels) {
+      const L = src && layout(lv);
+      if (!L) { await recordPages(out, font, bold, T, m, ts, lv); continue; }
+      const srcIdx = L.local ? L.pages : L.pages;
+      const copied = await out.copyPages(src, srcIdx);
+      const pg = {}; srcIdx.forEach((pi, k) => { pg[pi] = out.addPage(copied[k]); });
+      const fit = (str, f, size, maxW) => { let sz = size; while (sz > 5.5 && f.widthOfTextAtSize(str, sz) > maxW) sz -= 0.5; return sz; };
+      const put = (fld, str, size = 10, maxW = 200) => {
+        const F = L.fields[fld]; if (!F || !str || !pg[F[0]]) return;
+        const p = pg[F[0]], sz = fit(str, font, size, maxW);
+        p.drawText(str, { x: F[1], y: p.getHeight() - F[2], size: sz, font, color: ink });
       };
       lv.sections.forEach(sec => sec.items.forEach(it => {
         const st = itemState(T, m, ts, lv, it); if (!st.done) return;
-        const s = [st.ini, fmt(st.date)].filter(Boolean).join('  ');
-        (P.rows[it.id] || []).forEach(([top, bot]) => {
-          let sz = 9; const w = X1 - P.cellX - 6; while (sz > 6 && font.widthOfTextAtSize(s, sz) > w) sz -= 0.5;
-          const tw = font.widthOfTextAtSize(s, sz);
-          pg.drawText(s, { x: P.cellX + (X1 - P.cellX - tw) / 2, y: H - (top + bot) / 2 - sz * 0.35, size: sz, font, color: ink });
+        const str = [st.ini, fmt(st.date)].filter(Boolean).join('  ');
+        (L.cells[it.id] || []).forEach(([pi, top, bot, x0, x1]) => {
+          const p = pg[pi]; if (!p) return;
+          const w = x1 - x0 - 4; let sz = fit(str, font, 9, w), lines = [str];
+          if (sz < 7 && st.ini) { lines = [st.ini, fmt(st.date)]; sz = Math.min(9, fit(fmt(st.date), font, 9, w)); }   // narrow column: two lines
+          const lh = sz + 1.5, y0 = (top + bot) / 2 - (lines.length - 1) * lh / 2;
+          lines.forEach((ln, k) => { const tw = font.widthOfTextAtSize(ln, sz); p.drawText(ln, { x: x0 + (x1 - x0 - tw) / 2, y: p.getHeight() - (y0 + k * lh) - sz * 0.35, size: sz, font, color: ink }); });
         });
       }));
-      const n = P.nameTop;
-      text(fullName(m), 124, n + 6.8, 11, 440);
-      text(m.grade, 89, n + 27.5 + 6.8, 10, 72);
-      text(m.capid, 213, n + 27.5 + 6.8, 10, 82);
-      text(charterFor(m, ts), 405, n + 27.5 + 6.8, 10, 158);
+      put('name', fullName(m), 11, 300); put('grade', m.grade, 10, 75); put('capid', m.capid, 10, 85); put('charter', charterFor(m, ts), 10, 150);
       const cmd = ts.cmd[lv.id] || {};
-      if (cmd.sig) {
-        const img = await out.embedPng(cmd.sig), maxW = 290, maxH = 30, sc = Math.min(maxW / img.width, maxH / img.height);
-        pg.drawImage(img, { x: 40, y: H - (n + 53 + 10.2), width: img.width * sc, height: img.height * sc });
+      if (cmd.sig && L.fields.sig && pg[L.fields.sig[0]]) {
+        const F = L.fields.sig, p = pg[F[0]], img = await out.embedPng(cmd.sig), sc = Math.min((F[3] || 230) / img.width, 30 / img.height);
+        p.drawImage(img, { x: F[1], y: p.getHeight() - F[2], width: img.width * sc, height: img.height * sc });
       }
-      if (cmd.date) text(fmt(cmd.date), 400, n + 53 + 6.8, 10.5, 160);
+      if (cmd.date) put('date', fmt(cmd.date), 10.5, 140);
     }
     return out.save();
+  }
+  // Training record for tracks whose pamphlet has no fill-in checklist: every requirement, initials/date column, signature block.
+  async function recordPages(out, font, bold, T, m, ts, lv) {
+    const { rgb } = PDFLib, W = 612, Hh = 792, M0 = 50, COL = 452, ink = rgb(0.05, 0.11, 0.36), black = rgb(0, 0, 0), grey = rgb(0.45, 0.45, 0.45), line = rgb(0.6, 0.6, 0.6);
+    let p, y;
+    const wrap = (str, f, size, maxW) => { const words = String(str).split(/\s+/), lines = []; let cur = ''; words.forEach(w => { const t = cur ? cur + ' ' + w : w; if (f.widthOfTextAtSize(t, size) > maxW && cur) { lines.push(cur); cur = w; } else cur = t; }); if (cur) lines.push(cur); return lines; };
+    const newPage = first => {
+      p = out.addPage([W, Hh]); y = Hh - 50;
+      p.drawText(T.pub + ', ' + T.title + ' Specialty Track — ' + T.rev, { x: M0, y: 30, size: 8, font, color: grey });
+      if (first) {
+        p.drawText(lv.name + ' Level Training Record', { x: M0, y, size: 16, font: bold, color: black }); y -= 18;
+        p.drawText(T.title + ' Specialty Track (' + T.pub + ')', { x: M0, y, size: 10.5, font, color: black }); y -= 26;
+      }
+      p.drawRectangle({ x: M0, y: y - 4, width: W - 2 * M0, height: 18, color: rgb(0.85, 0.87, 0.9) });
+      p.drawText('Requirement', { x: M0 + 6, y: y + 1, size: 9.5, font: bold, color: black });
+      p.drawText('Initials and Date', { x: COL + 8, y: y + 1, size: 9.5, font: bold, color: black }); y -= 4;
+    };
+    newPage(true);
+    for (const sec of lv.sections) {
+      const head = sec.name + (sec.pick ? '  (complete ' + sec.pick + ')' : '');
+      if (y < 110) newPage(false);
+      p.drawRectangle({ x: M0, y: y - 15, width: W - 2 * M0, height: 15, color: rgb(0.93, 0.94, 0.96) });
+      p.drawText(head, { x: M0 + 4, y: y - 11, size: 9, font: bold, color: black }); y -= 15;
+      for (const it of sec.items) {
+        const st = itemState(T, m, ts, lv, it), lines = wrap(it.text, font, 9, COL - M0 - 12), h = lines.length * 11 + 6;
+        if (y - h < 70) newPage(false);
+        lines.forEach((ln, k) => p.drawText(ln, { x: M0 + 4, y: y - 11 - k * 11, size: 9, font, color: black }));
+        if (st.done) p.drawText([st.ini, fmt(st.date)].filter(Boolean).join('  '), { x: COL + 8, y: y - 11, size: 9, font, color: ink });
+        p.drawLine({ start: { x: M0, y: y - h }, end: { x: W - M0, y: y - h }, thickness: 0.5, color: line });
+        p.drawLine({ start: { x: COL, y }, end: { x: COL, y: y - h }, thickness: 0.5, color: line });
+        y -= h;
+      }
+    }
+    if (y < 190) newPage(false);
+    y -= 26;
+    const field = (label, val, x, w) => { p.drawText(label, { x, y, size: 9.5, font, color: black }); const lx = x + font.widthOfTextAtSize(label, 9.5) + 4; p.drawLine({ start: { x: lx, y: y - 2 }, end: { x: x + w, y: y - 2 }, thickness: 0.6, color: black }); if (val) p.drawText(val, { x: lx + 3, y: y + 1, size: 10, font, color: ink }); };
+    field("Candidate’s Name (Last, First, M.I.)", fullName(m), M0, W - 2 * M0); y -= 26;
+    field('CAP Grade', m.grade, M0, 150); field('CAPID', m.capid, M0 + 165, 130); field('Unit Charter No.', charterFor(m, ts), M0 + 310, W - 2 * M0 - 310); y -= 26;
+    field('OJT Supervisor / Mentor', ts.ojtName, M0, W - 2 * M0); y -= 44;
+    const cmd = ts.cmd[lv.id] || {};
+    p.drawLine({ start: { x: M0, y }, end: { x: M0 + 300, y }, thickness: 0.6, color: black });
+    p.drawLine({ start: { x: M0 + 340, y }, end: { x: W - M0, y }, thickness: 0.6, color: black });
+    if (cmd.sig) { const img = await out.embedPng(cmd.sig), sc = Math.min(290 / img.width, 30 / img.height); p.drawImage(img, { x: M0 + 4, y: y + 1, width: img.width * sc, height: img.height * sc }); }
+    if (cmd.date) p.drawText(fmt(cmd.date), { x: M0 + 344, y: y + 3, size: 10, font, color: ink });
+    p.drawText('Commander’s Signature', { x: M0, y: y - 12, size: 9, font, color: black });
+    p.drawText('Date', { x: M0 + 340, y: y - 12, size: 9, font, color: black });
   }
   // Profile charter first; if blank, use the unit from the most recent duty assignment.
   function charterFor(m, ts) {
@@ -566,7 +646,7 @@
     const missing = [['name', m.last], ['grade', m.grade], ['CAPID', m.capid], ['unit charter no.', charterFor(m, ts)]].filter(x => !x[1]).map(x => x[0]);
     if (missing.length) toast('Blank on the checklist: ' + missing.join(', ') + '. Add it with Edit on the home screen.');
     const bytes = await buildPdf(T, m, ts, levels);
-    const name = (T.pub + '_' + (all ? 'All-Levels' : levels[0].name) + '_Checklist_' + (m.last || 'member')).replace(/[^\w.-]+/g, '-') + '.pdf';
+    const name = (T.pub + '_' + T.title + '_' + (all ? 'All-Levels' : levels[0].name) + '_' + (m.last || 'member')).replace(/[^\w.-]+/g, '-') + '.pdf';
     const file = () => new File([bytes], name, { type: 'application/pdf' });
     const share = async () => { try { await navigator.share({ files: [file()], title: name }); } catch (e) { if (e.name !== 'AbortError') toast('Sharing was blocked — tap again.'); } };
     const download = () => { const a = document.createElement('a'); a.href = blobUrl(bytes); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
@@ -693,6 +773,8 @@
       case 'addMember': memberModal(true); break;
       case 'editMember': memberModal(false); break;
       case 'saveMember': saveMember(); break;
+      case 'pickTracks': pickModal(); break;
+      case 'savePick': { M().sel = readChecks(); save(); closeModal(); rerender(); break; }
       case 'delMember': {
         const m = M(); if (!confirm('Delete ' + shortName(m) + ' and all their training records from this device?')) return;
         S.deleted = S.deleted || {}; S.deleted[m.id] = Date.now(); delete S.members[m.id]; S.cur = Object.keys(S.members)[0] || null; save(); closeModal(); location.hash = '#/'; route(); break;
