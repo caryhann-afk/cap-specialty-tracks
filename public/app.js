@@ -70,7 +70,9 @@
     try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.members) return s; } catch (e) {}
     return { v: 1, cur: null, members: {}, help: {} };
   }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save — device storage is full.'); } }
+  function persist() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save — device storage is full.'); } }
+  // every edit stamps the member it touched (used to merge phone <-> computer) and queues a sync
+  function save() { const m = M(); if (m) m.updatedAt = Date.now(); persist(); queueSync(); }
   const M = () => S.members[S.cur] || null;
   function newMember() { return { id: uid(), last: '', first: '', mi: '', grade: '', capid: '', charter: '', ini: '', pd: {}, quals: [], tracks: {} }; }
   function TS(m, tid) {
@@ -165,8 +167,8 @@
     const m = M(), app = $('#app');
     if (!m) {
       app.innerHTML = `<section class="card"><h2>Welcome</h2><p class="muted small" style="margin-top:6px">Track your senior member specialty track training, sign off each requirement, and print the official CAP checklist for your commander.</p>
-        <button class="btn primary" data-act="addMember">Set up your member profile</button>
-        <button class="btn" data-act="import" style="margin-left:6px">Restore a backup</button></section>`;
+        <p><button class="btn primary" data-act="addMember">Set up your member profile</button></p>
+        <div class="row-btns"><button class="btn" data-act="joinSync">I already use it on another device</button><button class="btn" data-act="import">Restore a backup</button></div></section>`;
       return;
     }
     const others = Object.values(S.members).filter(x => x.id !== m.id);
@@ -191,20 +193,21 @@
         <button class="btn sm" data-act="editMember">Edit</button></div>
         ${others.length ? `<label style="margin-top:12px">Switch member<select id="switchMember"><option value="${m.id}">${esc(shortName(m))}</option>${others.map(o => `<option value="${o.id}">${esc(shortName(o))}</option>`).join('')}</select></label>` : ''}
       </section>
+      ${syncCard()}
       <section class="card"><div class="card-head"><h2>Specialty tracks</h2></div>${trackCards}
         <p class="muted tiny" style="margin:10px 0 0">More specialty tracks will be added here.</p></section>
       <section class="card"><div class="card-head"><h2>Professional Development</h2></div>
         <p class="muted small">Enter the date you completed each level.</p><div class="list">${pdRows}</div></section>
       <section class="card"><div class="card-head"><h2>ES / aircrew qualifications</h2><button class="btn sm" data-act="addQual">+ Add</button></div><div class="list">${qualRows}</div></section>
       <section class="card"><div class="card-head"><h2>Backup &amp; members</h2></div>
-        <p class="muted small">Your records live only on this device. Save a backup file now and then (email it to yourself or keep it in your files) so you can restore it on a new phone or computer.</p>
+        <p class="muted small">Save a backup file now and then (email it to yourself or keep it in your files) so you can restore it if you ever need to.</p>
         <div class="row-btns"><button class="btn" data-act="export">Save backup</button><button class="btn" data-act="import">Restore backup</button>
         <button class="btn" data-act="addMember">+ Add another member</button></div>
         <p class="muted tiny" style="margin:10px 0 0">OJT supervisors can add trainees as extra members and switch between them.</p></section>`;
   }
 
   function renderTrack(T, lvId) {
-    const m = M(), ts = TS(m, T.id); save();
+    const m = M(), isNew = !m.tracks[T.id], ts = TS(m, T.id); if (isNew) save();
     const tab = lvId === 'reading' ? 'reading' : (T.levels.find(l => l.id === lvId) || workingLevel(T, ts)).id;
     const tabs = T.levels.map(l => {
       const p = levelProgress(T, m, ts, l), aw = ts.awards[l.id];
@@ -292,7 +295,7 @@
 
   // ---------- modals ----------
   function openModal(html) { $('#sheet').innerHTML = html; $('#modal').hidden = false; $('#sheet').scrollTop = 0; }
-  function closeModal() { $('#modal').hidden = true; $('#sheet').innerHTML = ''; modalCtx = null; }
+  function closeModal() { $('#modal').hidden = true; $('#sheet').innerHTML = ''; modalCtx = null; if (pendingRender) { pendingRender = false; rerender(); } }
   let modalCtx = null;
   $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && !(modalCtx && modalCtx.sticky)) closeModal(); });
 
@@ -582,6 +585,86 @@
       <div class="actions"><button class="btn" data-act="close">Close</button></div>`);
   }
 
+  // ---------- phone <-> computer sync (Cloudflare Pages Function + KV, see functions/api/sync) ----------
+  // The sync code is the only key to the records: anyone with it can see them, so keep it to yourself.
+  const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'.replace('L', '');
+  let syncTimer = null, syncing = false, pendingRender = false, syncMsg = '';
+  const fmtCode = k => k.replace(/(.{5})(?=.)/g, '$1-');
+  function newCode() { const a = new Uint8Array(20); crypto.getRandomValues(a); return Array.from(a, b => CODE_ABC[b % CODE_ABC.length]).join(''); }
+  function payload() { return { members: S.members, deleted: S.deleted || {} }; }
+  const sig = d => JSON.stringify([Object.keys(d.members || {}).sort().map(k => k + ':' + (d.members[k].updatedAt || 0)), Object.keys(d.deleted || {}).sort().map(k => k + ':' + d.deleted[k])]);
+  function mergeRemote(r) {
+    const del = Object.assign({}, r.deleted || {});
+    Object.keys(S.deleted || {}).forEach(k => { del[k] = Math.max(del[k] || 0, S.deleted[k]); });
+    Object.keys(r.members || {}).forEach(id => { const rm = r.members[id], lm = S.members[id]; if (!lm || (rm.updatedAt || 0) > (lm.updatedAt || 0)) S.members[id] = rm; });
+    Object.keys(del).forEach(id => { if (S.members[id] && (S.members[id].updatedAt || 0) <= del[id]) delete S.members[id]; });
+    S.deleted = del;
+    if (!S.members[S.cur]) S.cur = Object.keys(S.members)[0] || null;
+  }
+  function queueSync() { if (!S.sync || !S.sync.key) return; S.sync.dirty = true; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), 1500); }
+  function setSyncMsg(t) { syncMsg = t; const el = $('#syncStatus'); if (el) el.textContent = t; }
+  async function syncNow(manual) {
+    if (!S.sync || !S.sync.key || syncing) return;
+    if (!navigator.onLine) { setSyncMsg('Offline \u2014 will sync when you\u2019re back online.'); return; }
+    syncing = true; setSyncMsg('Syncing\u2026');
+    try {
+      const url = 'api/sync/' + S.sync.key;
+      const r = await fetch(url, { cache: 'no-store' });
+      let remote = null;
+      if (r.ok) remote = (await r.json()).data;
+      else if (r.status !== 404) throw new Error((await r.json().catch(() => ({}))).error || 'server error ' + r.status);
+      const before = sig(payload());
+      if (remote) mergeRemote(remote);
+      const changedHere = sig(payload()) !== before;
+      if (!remote || sig(payload()) !== sig(remote)) {
+        const w = await fetch(url, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload()) });
+        if (!w.ok) throw new Error((await w.json().catch(() => ({}))).error || 'server error ' + w.status);
+      }
+      S.sync.dirty = false; S.sync.last = Date.now(); persist();
+      setSyncMsg('Synced ' + new Date(S.sync.last).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+      if (changedHere) { if ($('#modal').hidden) rerender(); else pendingRender = true; }
+      if (manual) toast('Synced.');
+    } catch (e) {
+      setSyncMsg('Couldn\u2019t sync: ' + e.message);
+      if (manual) toast('Couldn\u2019t sync: ' + e.message);
+    } finally { syncing = false; }
+  }
+  function syncCard() {
+    if (!S.sync || !S.sync.key) return `<section class="card"><div class="card-head"><h2>Phone &amp; computer</h2></div>
+      <p class="muted small">Use the same records on your phone and your computer. Turn on sync here, then enter the code it gives you on your other device.</p>
+      <div class="row-btns"><button class="btn primary" data-act="startSync">Turn on sync</button><button class="btn" data-act="joinSync">I have a sync code</button></div></section>`;
+    return `<section class="card"><div class="card-head"><h2>Phone &amp; computer</h2><span class="pill ok">Sync on</span></div>
+      <p class="muted small" style="margin-bottom:4px">Your sync code \u2014 enter it on your other device:</p>
+      <p style="font:700 20px/1.3 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.04em;margin:0 0 6px;word-break:break-all">${fmtCode(S.sync.key)}</p>
+      <p class="muted tiny" id="syncStatus">${esc(syncMsg || (S.sync.last ? 'Last synced ' + new Date(S.sync.last).toLocaleString() : ''))}</p>
+      <div class="row-btns"><button class="btn" data-act="syncNow">Sync now</button><button class="btn" data-act="copyCode">Copy code</button><button class="btn danger" data-act="stopSync">Turn off here</button></div>
+      <p class="muted tiny" style="margin:10px 0 0">Anyone with this code can see these records, so don\u2019t share it.</p></section>`;
+  }
+  async function startSync() { S.sync = { key: newCode() }; persist(); rerender(); await syncNow(true); }
+  function joinModal() {
+    modalCtx = { kind: 'join' };
+    openModal(`<h2>Sync with your other device</h2>
+      <p class="muted small">On the device you already use, open this app, go to the home screen, and find the <b>Phone &amp; computer</b> section. Type the code shown there.</p>
+      <label>Sync code<input id="j_code" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" style="font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.04em"></label>
+      <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="doJoin">Connect</button></div>`);
+    setTimeout(() => $('#j_code') && $('#j_code').focus(), 50);
+  }
+  async function doJoin() {
+    const k = String($('#j_code').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (k.length !== 20) { toast('The code is 20 letters and numbers \u2014 check it and try again.'); return; }
+    const r = await fetch('api/sync/' + k, { cache: 'no-store' }).catch(() => null);
+    if (!r) { toast('No connection \u2014 try again when you\u2019re online.'); return; }
+    if (r.status === 404) { toast('No records found for that code. Check it, and make sure the other device has synced.'); return; }
+    if (!r.ok) { toast('Couldn\u2019t connect: ' + ((await r.json().catch(() => ({}))).error || r.status)); return; }
+    S.sync = { key: k }; mergeRemote((await r.json()).data); persist(); closeModal(); location.hash = '#/'; route();
+    await syncNow(); toast('Connected \u2014 your records are on this device now.');
+    if (!S.help.hide && M()) openHelp();
+  }
+  function copyCode() {
+    const t = fmtCode(S.sync.key);
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Code copied.'), () => toast('Couldn\u2019t copy \u2014 write it down instead.'));
+  }
+
   // ---------- backup ----------
   function exportBackup() {
     const data = JSON.stringify(S, null, 1), name = 'specialty-tracks-backup-' + today() + '.json';
@@ -595,7 +678,7 @@
       const d = JSON.parse(await f.text()); if (!d || !d.members) throw new Error('not a backup file');
       const n = Object.keys(d.members).length;
       if (!confirm('Restore ' + n + ' member record' + (n === 1 ? '' : 's') + ' from this backup? Members with the same record on this device will be replaced.')) return;
-      Object.assign(S.members, d.members); if (!S.cur || !S.members[S.cur]) S.cur = d.cur || Object.keys(d.members)[0];
+      Object.values(d.members).forEach(x => { x.updatedAt = Date.now(); }); Object.assign(S.members, d.members); if (!S.cur || !S.members[S.cur]) S.cur = d.cur || Object.keys(d.members)[0];
       S.help = Object.assign({}, d.help, S.help); save(); location.hash = '#/'; route(); toast('Backup restored.');
     } catch (err) { toast('Could not read that file: ' + err.message); }
   });
@@ -612,7 +695,7 @@
       case 'saveMember': saveMember(); break;
       case 'delMember': {
         const m = M(); if (!confirm('Delete ' + shortName(m) + ' and all their training records from this device?')) return;
-        delete S.members[m.id]; S.cur = Object.keys(S.members)[0] || null; save(); closeModal(); location.hash = '#/'; route(); break;
+        S.deleted = S.deleted || {}; S.deleted[m.id] = Date.now(); delete S.members[m.id]; S.cur = Object.keys(S.members)[0] || null; save(); closeModal(); location.hash = '#/'; route(); break;
       }
       case 'addQual': qualModal(); break;
       case 'editQual': qualModal(t.dataset.id); break;
@@ -640,6 +723,12 @@
       case 'clearSig': { const ts = TS(M(), $('#app').dataset.track); delete (ts.cmd[$('#app').dataset.level] || {}).sig; save(); rerender(); break; }
       case 'pdf': await pdfAction(t.dataset.mode, !!t.dataset.all); break;
       case 'export': exportBackup(); break;
+      case 'startSync': await startSync(); break;
+      case 'joinSync': joinModal(); break;
+      case 'doJoin': await doJoin(); break;
+      case 'syncNow': await syncNow(true); break;
+      case 'copyCode': copyCode(); break;
+      case 'stopSync': if (confirm('Stop syncing on this device? Your records stay here; they just won\u2019t update from your other devices.')) { delete S.sync; persist(); rerender(); } break;
       case 'import': $('#importFile').click(); break;
       case 'helpNext': helpStep++; drawHelp(); break;
       case 'helpBack': helpStep--; drawHelp(); break;
@@ -650,8 +739,8 @@
     const t = e.target, m = M();
     if (t.dataset.ch) { charterChanged(t); return; }
     if (t.dataset.entryDate != null && modalCtx && modalCtx.entries) { readEntries(); syncEntryDate(); return; }
-    if (t.id === 'helpHide') { S.help.hide = t.checked; save(); return; }
-    if (t.id === 'switchMember') { S.cur = t.value; save(); route(); return; }
+    if (t.id === 'helpHide') { S.help.hide = t.checked; persist(); return; }
+    if (t.id === 'switchMember') { S.cur = t.value; persist(); route(); return; }
     if (!m) return;
     if (t.dataset.pd) { if (t.value) m.pd[t.dataset.pd] = t.value; else delete m.pd[t.dataset.pd]; save(); return; }
     const tid = $('#app').dataset.track; if (!tid) return;
@@ -678,8 +767,10 @@
 
   // first run
   route();
-  if (!M()) memberModal(true);
-  else if (!S.help.hide) openHelp();
+  if (M() && !S.help.hide) openHelp();
+  if (S.sync && S.sync.key) syncNow();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
+  addEventListener('online', () => syncNow());
   // test hook
-  window.__ST = { evalAuto, itemState, addMonths, buildPdf, get S() { return S; } };
+  window.__ST = { syncNow, evalAuto, itemState, addMonths, buildPdf, get S() { return S; } };
 })();
