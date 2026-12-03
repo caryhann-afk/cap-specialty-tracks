@@ -3,7 +3,8 @@
 //   Admins sign in with their CAPID + the admin code and see and edit everyone.
 // KV keys:  m:<capid> member record   idx  roster index   cfg:secret  token signing key   cfg:admin  changed admin code
 const DEFAULT_CODE_HASH = '787d50044ff324ff86f0fe38f85766d664f1298e5863e958aec857d7108eee6e';   // SHA-256 of the original admin code (until an admin changes it)
-const FIRST_ADMIN = '776705';   // can always use admin sync; adds the others in the app
+const FIRST_ADMIN = '776705';   // owner: can always use admin sync; adds the others in the app
+const BUILT_IN_ADMINS = [FIRST_ADMIN, '775660'];   // 1st Lt Lawrence G. Wilkes, Education Officer
 const ITER = 20000;   // admin code hashing
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_DOC = 3 * 1024 * 1024;
@@ -32,7 +33,7 @@ async function hmac(env, data) {
   return b64u(await crypto.subtle.sign('HMAC', key, enc.encode(data)));
 }
 async function adminCfg(env) { return (await getJ(env, 'cfg:admin')) || { v: 1 }; }
-async function adminList(env) { const a = await getJ(env, 'cfg:admins'); return Array.isArray(a) && a.length ? a : [FIRST_ADMIN]; }
+async function adminList(env) { const a = await getJ(env, 'cfg:admins'); return Array.from(new Set(BUILT_IN_ADMINS.concat(Array.isArray(a) ? a : []))); }
 async function codeOk(env, code) {
   code = String(code || '').trim().toUpperCase();
   const c = await adminCfg(env);
