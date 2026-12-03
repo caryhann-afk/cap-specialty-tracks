@@ -17,11 +17,20 @@ window.TRACKS["cc"] = {
      "items": [
       {
        "id": "i1",
-       "text": "Complete a minimum 6-month training in the Command Specialty Track at the “None” rating."
+       "text": "Complete a minimum 6-month training in the Command Specialty Track at the “None” rating.",
+       "auto": {
+        "type": "since",
+        "from": "enrolled",
+        "months": 6
+       }
       },
       {
        "id": "i2",
-       "text": "12 months as a primary unit staff member at any level (service as a Deputy Commander or Senior Enlisted Leader/NCOIC is preferred but not required)"
+       "text": "12 months as a primary unit staff member at any level (service as a Deputy Commander or Senior Enlisted Leader/NCOIC is preferred but not required)",
+       "auto": {
+        "type": "duty",
+        "months": 12
+       }
       }
      ]
     },
@@ -259,7 +268,12 @@ window.TRACKS["cc"] = {
      "items": [
       {
        "id": "i1",
-       "text": "12 months training in the Command specialty track following earning the Technician Level"
+       "text": "12 months training in the Command specialty track following earning the Technician Level",
+       "auto": {
+        "type": "since",
+        "from": "tech",
+        "months": 12
+       }
       },
       {
        "id": "i2",
@@ -487,7 +501,12 @@ window.TRACKS["cc"] = {
      "items": [
       {
        "id": "i1",
-       "text": "Serve on squadron or higher-level staff in a senior-rated Command Specialty Track role for a minimum of 18 months"
+       "text": "Serve on squadron or higher-level staff in a senior-rated Command Specialty Track role for a minimum of 18 months",
+       "auto": {
+        "type": "duty",
+        "months": 18,
+        "after": "senior"
+       }
       },
       {
        "id": "i2",

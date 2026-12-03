@@ -46,7 +46,11 @@ window.TRACKS["rr"] = {
       },
       {
        "id": "i7",
-       "text": "Complete 6-month internship."
+       "text": "Complete 6-month internship.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       },
       {
        "id": "i8",
@@ -234,7 +238,12 @@ window.TRACKS["rr"] = {
      "items": [
       {
        "id": "i9",
-       "text": "Complete a 12-months (subsequent) internship at group or higher level or 24-months as a Senior level Recruiting & Retention Officer."
+       "text": "Complete a 12-months (subsequent) internship at group or higher level or 24-months as a Senior level Recruiting & Retention Officer.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "senior"
+       }
       },
       {
        "id": "i10",

@@ -111,7 +111,11 @@ window.TRACKS["es"] = {
       },
       {
        "id": "i21",
-       "text": "Serve in a squadron (or higher) Emergency Services Officer staff position for a minimum of 6 months"
+       "text": "Serve in a squadron (or higher) Emergency Services Officer staff position for a minimum of 6 months",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       }
      ]
     }
@@ -441,7 +445,13 @@ window.TRACKS["es"] = {
       },
       {
        "id": "i19",
-       "text": "Serve in a group (or higher) Emergency Services Officer staff position for 12 months after attaining the Technician rating"
+       "text": "Serve in a group (or higher) Emergency Services Officer staff position for 12 months after attaining the Technician rating",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech",
+        "minLevel": "group"
+       }
       }
      ]
     }
@@ -753,7 +763,13 @@ window.TRACKS["es"] = {
       },
       {
        "id": "i19",
-       "text": "Serve in a wing (or higher) Emergency Services Officer staff position for 18 months after attaining the Senior rating"
+       "text": "Serve in a wing (or higher) Emergency Services Officer staff position for 18 months after attaining the Senior rating",
+       "auto": {
+        "type": "duty",
+        "months": 18,
+        "after": "senior",
+        "minLevel": "wing"
+       }
       }
      ]
     }

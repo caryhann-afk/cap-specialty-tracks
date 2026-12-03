@@ -17,7 +17,11 @@ window.TRACKS["se"] = {
      "items": [
       {
        "id": "i1",
-       "text": "Complete a minimum 6-month internship as a unit safety officer or assistant safety officer."
+       "text": "Complete a minimum 6-month internship as a unit safety officer or assistant safety officer.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       },
       {
        "id": "i2",
@@ -127,7 +131,12 @@ window.TRACKS["se"] = {
      "items": [
       {
        "id": "i1",
-       "text": "Serve on squadron or higher-level staff as a technician rated safety officer for a minimum of 12 months."
+       "text": "Serve on squadron or higher-level staff as a technician rated safety officer for a minimum of 12 months.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech"
+       }
       },
       {
        "id": "i2",
@@ -221,7 +230,12 @@ window.TRACKS["se"] = {
      "items": [
       {
        "id": "i1",
-       "text": "Serve on squadron or higher-level staff as a safety officer for a minimum of 24 months after having achieved the senior rating in the Safety Specialty Track."
+       "text": "Serve on squadron or higher-level staff as a safety officer for a minimum of 24 months after having achieved the senior rating in the Safety Specialty Track.",
+       "auto": {
+        "type": "duty",
+        "months": 24,
+        "after": "senior"
+       }
       },
       {
        "id": "i2",

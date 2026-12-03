@@ -49,7 +49,11 @@ window.TRACKS["dc"] = {
       },
       {
        "id": "i9",
-       "text": "Serve with 6 months experience as a unit/assistant unit communications officer."
+       "text": "Serve with 6 months experience as a unit/assistant unit communications officer.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       }
      ]
     }
@@ -213,7 +217,12 @@ window.TRACKS["dc"] = {
       },
       {
        "id": "i12",
-       "text": "After achieving the Technician level, serve 12 months as a unit or assistant unit communications officer OR serve as a Communications Unit Leader for 18 months."
+       "text": "After achieving the Technician level, serve 12 months as a unit or assistant unit communications officer OR serve as a Communications Unit Leader for 18 months.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech"
+       }
       }
      ]
     }
@@ -392,7 +401,12 @@ window.TRACKS["dc"] = {
       },
       {
        "id": "i9",
-       "text": "After achieving the Senior level, serve 12 months as a unit / assistant unit communications officer."
+       "text": "After achieving the Senior level, serve 12 months as a unit / assistant unit communications officer.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "senior"
+       }
       }
      ]
     }

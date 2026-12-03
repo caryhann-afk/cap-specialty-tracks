@@ -45,7 +45,11 @@ window.TRACKS["ho"] = {
       },
       {
        "id": "i8",
-       "text": "Successfully serve as an historian or assistant historian in a CAP unit for a period of 6 months. This requirement is waived for those with a Bachelor’s degree in History or an interdisciplinary Bachelor’s degree with a significant history component."
+       "text": "Successfully serve as an historian or assistant historian in a CAP unit for a period of 6 months. This requirement is waived for those with a Bachelor’s degree in History or an interdisciplinary Bachelor’s degree with a significant history component.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       },
       {
        "id": "i9",
@@ -235,7 +239,12 @@ window.TRACKS["ho"] = {
       },
       {
        "id": "i2",
-       "text": "Successfully serve as an historian for 6 months in the Historian track after receiving the Technician Rating. This requirement is waived for those with a Master’s degree in History or an interdisciplinary Master’s degree with a significant history component."
+       "text": "Successfully serve as an historian for 6 months in the Historian track after receiving the Technician Rating. This requirement is waived for those with a Master’s degree in History or an interdisciplinary Master’s degree with a significant history component.",
+       "auto": {
+        "type": "duty",
+        "months": 6,
+        "after": "tech"
+       }
       },
       {
        "id": "i3",
@@ -509,7 +518,13 @@ window.TRACKS["ho"] = {
       },
       {
        "id": "i2",
-       "text": "Successfully serve as a group, wing, or region historian or assistant group, wing, or region historian for 12 months in the Historian track after receiving the Senior Rating. This requirement is waived for those with a PhD in History or an inter-disciplinary PhD with a significant History component."
+       "text": "Successfully serve as a group, wing, or region historian or assistant group, wing, or region historian for 12 months in the Historian track after receiving the Senior Rating. This requirement is waived for those with a PhD in History or an inter-disciplinary PhD with a significant History component.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "senior",
+        "minLevel": "wing"
+       }
       }
      ]
     },

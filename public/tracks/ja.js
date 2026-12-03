@@ -87,7 +87,12 @@ window.TRACKS["ja"] = {
       },
       {
        "id": "i2",
-       "text": "Have served three years as a CAP legal officer or assistant legal officer since completion of the technician rating."
+       "text": "Have served three years as a CAP legal officer or assistant legal officer since completion of the technician rating.",
+       "auto": {
+        "type": "duty",
+        "months": 36,
+        "after": "tech"
+       }
       },
       {
        "id": "i3",

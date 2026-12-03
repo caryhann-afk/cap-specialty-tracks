@@ -69,7 +69,11 @@ window.TRACKS["fm"] = {
       },
       {
        "id": "i14",
-       "text": "Complete 6 months of experience as a financial manager."
+       "text": "Complete 6 months of experience as a financial manager.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       },
       {
        "id": "i15",
@@ -307,7 +311,12 @@ window.TRACKS["fm"] = {
       },
       {
        "id": "i12",
-       "text": "Complete 12 months of experience as a financial manager at the Technician level."
+       "text": "Complete 12 months of experience as a financial manager at the Technician level.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech"
+       }
       },
       {
        "id": "i13",
@@ -563,7 +572,12 @@ window.TRACKS["fm"] = {
       },
       {
        "id": "i21",
-       "text": "Complete 24 months of experience as a financial manager at the Senior level."
+       "text": "Complete 24 months of experience as a financial manager at the Senior level.",
+       "auto": {
+        "type": "duty",
+        "months": 24,
+        "after": "senior"
+       }
       },
       {
        "id": "i22",

@@ -88,7 +88,11 @@ window.TRACKS["it"] = {
      "items": [
       {
        "id": "i16",
-       "text": "After completion of Level One, serve for a minimum of 6 months as a staff officer intern at the squadron level (Assistant to the Squadron ITO, Unit Webmaster, Unit Web Security Administrator, or Squadron ITO)."
+       "text": "After completion of Level One, serve for a minimum of 6 months as a staff officer intern at the squadron level (Assistant to the Squadron ITO, Unit Webmaster, Unit Web Security Administrator, or Squadron ITO).",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       },
       {
        "id": "i17",
@@ -182,7 +186,13 @@ window.TRACKS["it"] = {
      "items": [
       {
        "id": "i17",
-       "text": "Serve a minimum of twelve months (non-cumulative; in addition to the Technician rating service requirement) as a Senior level candidate as Squadron ITO, Assistant to the Group ITO (or higher), Group (or higher) Webmaster, or Group (or higher) Web Security Administrator."
+       "text": "Serve a minimum of twelve months (non-cumulative; in addition to the Technician rating service requirement) as a Senior level candidate as Squadron ITO, Assistant to the Group ITO (or higher), Group (or higher) Webmaster, or Group (or higher) Web Security Administrator.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech",
+        "minLevel": "group"
+       }
       }
      ]
     }
@@ -260,7 +270,13 @@ window.TRACKS["it"] = {
      "items": [
       {
        "id": "i14",
-       "text": "Serve at least twenty-four months (non-cumulative; in addition to the technician and senior rating service requirement) as a master level candidate as Squadron ITO, Group ITO, Assistant to the Wing or Region Director of Information Technology, or Wing or Region Director of Information Technology."
+       "text": "Serve at least twenty-four months (non-cumulative; in addition to the technician and senior rating service requirement) as a master level candidate as Squadron ITO, Group ITO, Assistant to the Wing or Region Director of Information Technology, or Wing or Region Director of Information Technology.",
+       "auto": {
+        "type": "duty",
+        "months": 24,
+        "after": "senior",
+        "minLevel": "wing"
+       }
       }
      ]
     }

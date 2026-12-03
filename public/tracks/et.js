@@ -49,7 +49,11 @@ window.TRACKS["et"] = {
       },
       {
        "id": "i9",
-       "text": "Complete 6 months service as an ETO or assistant ETO."
+       "text": "Complete 6 months service as an ETO or assistant ETO.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       }
      ]
     }
@@ -229,7 +233,12 @@ window.TRACKS["et"] = {
       },
       {
        "id": "i12",
-       "text": "Successfully serve for a minimum of 12 months in any unit ET position or higher since being awarded the Technician rating."
+       "text": "Successfully serve for a minimum of 12 months in any unit ET position or higher since being awarded the Technician rating.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech"
+       }
       }
      ]
     }
@@ -424,7 +433,12 @@ window.TRACKS["et"] = {
       },
       {
        "id": "i9",
-       "text": "Complete 18 months service as an ETO or assistant since being awarded the Senior Rating."
+       "text": "Complete 18 months service as an ETO or assistant since being awarded the Senior Rating.",
+       "auto": {
+        "type": "duty",
+        "months": 18,
+        "after": "senior"
+       }
       }
      ]
     }

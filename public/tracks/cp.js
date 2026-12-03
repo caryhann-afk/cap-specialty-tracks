@@ -313,7 +313,11 @@ window.TRACKS["cp"] = {
      "items": [
       {
        "id": "i60",
-       "text": "Serve 6 months as an assistant staff officer in any CP-related role listed in section 2.2"
+       "text": "Serve 6 months as an assistant staff officer in any CP-related role listed in section 2.2",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       }
      ]
     },
@@ -1235,7 +1239,12 @@ window.TRACKS["cp"] = {
      "items": [
       {
        "id": "i67",
-       "text": "Serve 12 months as a Technician-rated staff officer, serving in any CP role listed in section 2.2, with minimal supervision"
+       "text": "Serve 12 months as a Technician-rated staff officer, serving in any CP role listed in section 2.2, with minimal supervision",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech"
+       }
       }
      ]
     },
@@ -2107,7 +2116,12 @@ window.TRACKS["cp"] = {
      "items": [
       {
        "id": "i40",
-       "text": "Serve 18 months as a Senior Rated officer in a supervisory CP role (CDC, CC, DCP, Asst DCP) No other position meets this requirement."
+       "text": "Serve 18 months as a Senior Rated officer in a supervisory CP role (CDC, CC, DCP, Asst DCP) No other position meets this requirement.",
+       "auto": {
+        "type": "duty",
+        "months": 18,
+        "after": "senior"
+       }
       }
      ]
     },

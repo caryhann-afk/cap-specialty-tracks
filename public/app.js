@@ -65,16 +65,44 @@
   const uid = () => Math.random().toString(36).slice(2, 10);
 
   // ---------- state ----------
+  // Records live on the server (worker/api.js). This device keeps a copy for offline use plus a queue of unsent changes.
+  //   members: capid -> record you can see   shadow: last saved copy (to work out what changed)   pending: unsent changes
+  const KEY2 = 'cap-specialty-tracks-v2';
   let S = load();
   function load() {
-    try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.members) return s; } catch (e) {}
-    return { v: 1, cur: null, members: {}, help: {} };
+    try { const s = JSON.parse(localStorage.getItem(KEY2)); if (s && s.members) return s; } catch (e) {}
+    return { v: 2, auth: null, cur: null, members: {}, shadow: {}, pending: {}, roster: {}, help: {} };
   }
-  function persist() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save — device storage is full.'); } }
-  // every edit stamps the member it touched (used to merge phone <-> computer) and queues a sync
-  function save() { const m = M(); if (m) m.updatedAt = Date.now(); persist(); queueSync(); }
+  function legacy() { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && s.members ? s : null; } catch (e) { return null; } }
+  function persist() { try { localStorage.setItem(KEY2, JSON.stringify(S)); } catch (e) { toast('Could not save on this device — storage is full.'); } }
   const M = () => S.members[S.cur] || null;
-  function newMember() { return { id: uid(), last: '', first: '', mi: '', grade: '', capid: '', charter: '', ini: '', pd: {}, quals: [], tracks: {} }; }
+  const me = () => (S.auth && S.auth.user) || null;
+  const isAdmin = () => !!(me() && me().role === 'admin');
+  // Record an edit to a member: work out what changed since the last save, queue it, and send it.
+  function save(m) {
+    m = m || M(); if (!m || !m.capid) { persist(); return; }
+    const id = m.capid, prev = S.shadow[id] ? JSON.parse(S.shadow[id]) : {}, ops = [];
+    diff(prev, m, [], ops);
+    if (ops.length) { (S.pending[id] = S.pending[id] || []).push(...ops); S.shadow[id] = JSON.stringify(m); }
+    persist(); if (ops.length) queueFlush();
+  }
+  const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+  function diff(a, b, path, ops) {
+    Object.keys(a).forEach(k => { if (!(k in b) || b[k] === undefined) ops.push({ p: path.concat(k), d: 1 }); });
+    Object.keys(b).forEach(k => {
+      if (b[k] === undefined) return;
+      if (isObj(a[k]) && isObj(b[k])) diff(a[k], b[k], path.concat(k), ops);
+      else if (!(k in a) || JSON.stringify(a[k]) !== JSON.stringify(b[k])) ops.push({ p: path.concat(k), v: b[k] });
+    });
+  }
+  function applyOps(doc, ops) {
+    ops.forEach(op => {
+      if (!op.p.length) { doc = JSON.parse(JSON.stringify(op.v)); return; }
+      let o = doc; for (let i = 0; i < op.p.length - 1; i++) { if (!isObj(o[op.p[i]])) o[op.p[i]] = {}; o = o[op.p[i]]; }
+      const k = op.p[op.p.length - 1]; if (op.d) delete o[k]; else o[k] = JSON.parse(JSON.stringify(op.v));
+    });
+    return doc;
+  }
   function TS(m, tid) {
     if (!m.tracks[tid]) m.tracks[tid] = { enrolled: '', awards: {}, ojtName: '', ojtIni: '', duty: [], items: {}, pubs: {}, cmd: {} };
     return m.tracks[tid];
@@ -85,7 +113,7 @@
 
   // ---------- requirement logic ----------
   function evalAuto(T, m, ts, it) {
-    const a = it.auto, now = today();
+    let a = it.auto; const now = today();
     if (a.type === 'pd') {
       const d = m.pd[a.level];
       return d ? { met: true, date: d, text: 'PD Level ' + ROMAN[a.level] + ' completed ' + fmt(d) }
@@ -112,12 +140,12 @@
     if (a.type === 'duty') {
       const after = a.after ? ts.awards[a.after] : null;
       if (a.after && !after) return { met: false, text: 'Counts from your ' + levelName(T, a.after) + ' rating date — enter it in Track setup.' };
-      const min = ECHELONS.indexOf(a.minLevel);
+      const min = ECHELONS.indexOf(a.minLevel || 'squadron'); a = Object.assign({ minLevel: 'squadron' }, a);
       let iv = ts.duty.filter(d => d.start && ECHELONS.indexOf(d.level) >= min).map(d => {
         let s = d.start; if (after && s < after) s = after;
         return { s, e: d.end || now, open: !d.end };
       }).filter(x => x.s < x.e).sort((x, y) => x.s < y.s ? -1 : 1);
-      if (!iv.length) return { met: false, text: 'Add your ' + a.minLevel + ' (or higher) Ops Officer / Asst Ops Officer assignment under Duty assignments.' };
+      if (!iv.length) return { met: false, text: 'Add your ' + (a.minLevel === 'squadron' ? '' : a.minLevel + '-level (or higher) ') + 'duty assignment under Time in position to count this.' };
       const merged = []; iv.forEach(x => { const l = merged[merged.length - 1]; if (l && x.s <= l.e) { if (x.e > l.e) { l.e = x.e; l.open = x.open; } } else merged.push(Object.assign({}, x)); });
       const need = daysBetween(merged[0].s, addMonths(merged[0].s, a.months));
       let cum = 0;
@@ -164,22 +192,22 @@
   // ---------- routing / render ----------
   function route() {
     const h = location.hash.replace(/^#\/?/, '').split('/');
-    if (!M()) return renderHome();
-    if (h[0] === 't' && TRACKS[h[1]]) return renderTrack(TRACKS[h[1]], h[2]);
+    if (!me()) return renderLogin();
+    $('#app').dataset.track = ''; $('#app').dataset.level = '';
+    if (h[0] === 'm' && S.members[h[1]] && (isAdmin() || h[1] === me().capid)) S.cur = h[1];
+    if (!M() || (!isAdmin() && S.cur !== me().capid)) S.cur = me().capid;
+    if (h[0] === 't' && TRACKS[h[1]] && M()) return renderTrack(TRACKS[h[1]], h[2]);
+    if (isAdmin() && h[0] !== 'm') return renderRoster();
     renderHome();
   }
-  addEventListener('hashchange', () => { if (!/^#\/t\//.test(location.hash)) setupOpen = null; route(); scrollTo(0, 0); });
+  let lastPull = 0;
+  addEventListener('hashchange', () => { if (!/^#\/t\//.test(location.hash)) setupOpen = null; route(); scrollTo(0, 0); if (S.auth && Date.now() - lastPull > 15000) { lastPull = Date.now(); pull(); } });
   function rerender() { const y = scrollY; route(); scrollTo(0, y); }
 
   function renderHome() {
     const m = M(), app = $('#app');
-    if (!m) {
-      app.innerHTML = `<section class="card"><h2>Welcome</h2><p class="muted small" style="margin-top:6px">Track your senior member specialty track training, sign off each requirement, and print the official CAP checklist for your commander.</p>
-        <p><button class="btn primary" data-act="addMember">Set up your member profile</button></p>
-        <div class="row-btns"><button class="btn" data-act="joinSync">I already use it on another device</button><button class="btn" data-act="import">Restore a backup</button></div></section>`;
-      return;
-    }
-    const others = Object.values(S.members).filter(x => x.id !== m.id);
+    if (!m) { app.innerHTML = `<section class="card"><h2>Loading your record\u2026</h2><p class="muted small">${esc(syncMsg || '')}</p></section>`; return; }
+    const own = m.capid === me().capid;
     const pdRows = [1, 2, 3, 4, 5].map(l => `<div class="list-row"><div class="grow"><b>Level ${ROMAN[l]}</b></div>
       <input type="date" style="max-width:190px;margin:0" data-pd="${l}" value="${esc(m.pd[l] || '')}" aria-label="Level ${ROMAN[l]} completed"></div>`).join('');
     const qualRows = m.quals.length ? m.quals.slice().sort((a, b) => (a.date || '') < (b.date || '') ? -1 : 1).map(q => `<div class="list-row"><div class="grow"><b>${esc(q.code === 'OTHER' ? q.name : q.code)}</b> <span class="muted small">${esc(q.code === 'OTHER' ? '' : QUALS[q.code] || '')}</span><div class="tiny muted">Earned ${esc(fmt(q.date)) || '—'}</div></div>
@@ -196,22 +224,62 @@
         ${allDone ? '' : `<span class="bar${p.pct === 100 ? ' done' : ''}"><span style="width:${p.pct}%"></span></span>`}${awarded ? '<span>' + awarded + '</span>' : ''}</span><span class="chev">›</span></a>`;
     }).join('');
     app.innerHTML = `
+      ${isAdmin() ? `<a class="back" href="#/">\u2039 Squadron roster</a>` : ''}
       <section class="card"><div class="member"><div class="avatar">${esc(initialsOf(m).toUpperCase() || '?')}</div>
         <div class="grow" style="flex:1;min-width:0"><div class="member-name">${esc(shortName(m))}</div>
         <div class="muted small">CAPID ${esc(m.capid || '—')} · ${esc(m.charter || 'Unit not set')}</div></div>
         <button class="btn sm" data-act="editMember">Edit</button></div>
-        ${others.length ? `<label style="margin-top:12px">Switch member<select id="switchMember"><option value="${m.id}">${esc(shortName(m))}</option>${others.map(o => `<option value="${o.id}">${esc(shortName(o))}</option>`).join('')}</select></label>` : ''}
+        ${m.updatedAt ? `<p class="muted tiny" style="margin:10px 0 0">Last updated ${esc(new Date(m.updatedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}${m.updatedBy && m.updatedBy !== m.capid ? ' by ' + esc(nameOf(m.updatedBy)) : ''}</p>` : ''}
       </section>
-      ${syncCard()}
-      <section class="card"><div class="card-head"><h2>My specialty tracks</h2><button class="btn sm" data-act="pickTracks">Choose tracks</button></div>${trackCards}</section>
+      <section class="card"><div class="card-head"><h2>${own ? 'My specialty tracks' : 'Specialty tracks'}</h2><button class="btn sm" data-act="pickTracks">Choose tracks</button></div>${trackCards}</section>
       <section class="card"><div class="card-head"><h2>Professional Development</h2></div>
         <p class="muted small">Enter the date you completed each level.</p><div class="list">${pdRows}</div></section>
       <section class="card"><div class="card-head"><h2>ES / aircrew qualifications</h2><button class="btn sm" data-act="addQual">+ Add</button></div><div class="list">${qualRows}</div></section>
-      <section class="card"><div class="card-head"><h2>Backup &amp; members</h2></div>
-        <p class="muted small">Save a backup file now and then (email it to yourself or keep it in your files) so you can restore it if you ever need to.</p>
-        <div class="row-btns"><button class="btn" data-act="export">Save backup</button><button class="btn" data-act="import">Restore backup</button>
-        <button class="btn" data-act="addMember">+ Add another member</button></div>
-        <p class="muted tiny" style="margin:10px 0 0">OJT supervisors can add trainees as extra members and switch between them.</p></section>`;
+      ${own ? accountCard() : ''}`;
+  }
+
+  const nameOf = capid => { const r = S.roster[capid] || S.members[capid]; return r ? ((r.grade ? r.grade + ' ' : '') + r.first + ' ' + r.last).trim() : 'CAPID ' + capid; };
+  function trackSummary(m) {
+    return chosen(m).map(id => {
+      const T = TRACKS[id], ts = m.tracks[id];
+      if (!ts) return `<span class="pill">${esc(T.code)} · not started</span>`;
+      if (T.levels.every(l => ts.awards[l.id])) return `<span class="pill ok">${esc(T.code)} · ${esc(T.levels[T.levels.length - 1].name)} ✓</span>`;
+      const lv = workingLevel(T, ts), p = levelProgress(T, m, ts, lv);
+      return `<span class="pill${p.pct === 100 ? ' ok' : ''}">${esc(T.code)} · ${esc(lv.name)} ${p.pct}%</span>`;
+    }).join(' ') || '<span class="muted tiny">No tracks chosen</span>';
+  }
+  function renderRoster() {
+    const list = Object.values(S.members).sort((a, b) => (a.last + a.first).localeCompare(b.last + b.first));
+    const rows = list.map(m => {
+      const r = S.roster[m.capid] || {};
+      return `<a class="track-card" href="#/m/${m.capid}"><span class="avatar" style="width:46px;height:46px;font-size:15px">${esc(initialsOf(m).toUpperCase() || '?')}</span>
+        <span class="track-text"><b>${esc(shortName(m))}${r.role === 'admin' ? ' <span class="pill">Admin</span>' : ''}${!r.login ? ' <span class="pill warn">No sign-in</span>' : ''}</b>
+        <span class="muted tiny">CAPID ${esc(m.capid)}${m.updatedAt ? ' · updated ' + esc(new Date(m.updatedAt).toLocaleDateString()) : ''}</span>
+        <span style="display:flex;flex-wrap:wrap;gap:4px">${trackSummary(m)}</span></span><span class="chev">›</span></a>`;
+    }).join('');
+    $('#app').innerHTML = `
+      <section class="card"><div class="card-head"><h2>Squadron roster</h2><button class="btn sm primary" data-act="addMember">+ Add member</button></div>
+        <p class="muted small">Every member’s specialty track progress. Tap a member to see or add to their record.</p>
+        <p class="muted tiny" id="syncStatus">${esc(syncMsg)}</p>
+        ${rows || '<p class="muted small">No members yet. Tap <b>+ Add member</b> to create each member’s sign-in.</p>'}</section>
+      ${accountCard()}`;
+  }
+  function accountCard() {
+    const u = me();
+    return `<section class="card"><div class="card-head"><h2>Your sign-in</h2>${isAdmin() ? '<span class="pill">Admin</span>' : ''}</div>
+      <p class="muted small" style="margin-bottom:4px">Signed in as <b>${esc(nameOf(u.capid))}</b> (CAPID ${esc(u.capid)}). Your records are saved to the squadron’s account, so they’re the same on your phone and computer.</p>
+      <p class="muted tiny" id="syncStatus">${esc(syncMsg)}</p>
+      <div class="row-btns"><button class="btn" data-act="pwModal">Change password</button><button class="btn" data-act="export">Save a backup file</button>
+      ${isAdmin() ? '' : ''}<button class="btn danger" data-act="signOut">Sign out</button></div></section>`;
+  }
+  function renderLogin() {
+    $('#app').innerHTML = `<section class="card"><h2>Sign in</h2>
+      <p class="muted small" style="margin-top:6px">Track your senior member specialty track training, sign off each requirement, and print the official CAP checklist for your commander. Your squadron admin gives you your sign-in.</p>
+      <label>CAPID<input id="l_capid" inputmode="numeric" autocomplete="username"></label>
+      <label style="margin-top:10px">Password<input id="l_pw" type="password" autocomplete="current-password"></label>
+      <div class="row-btns" style="margin-top:14px"><button class="btn primary" data-act="login">Sign in</button></div>
+      <p class="muted tiny" style="margin:16px 0 0">Forgot your password? Ask a squadron admin to reset it.</p>
+      <p style="margin:8px 0 0"><button class="link-btn" style="padding:0" data-act="setupModal">First-time setup (admins)</button></p></section>`;
   }
 
   function renderTrack(T, lvId) {
@@ -238,9 +306,12 @@
         </div>
         <p class="muted tiny" style="margin:8px 0 0">Enter a rating date only after your commander has awarded it in eServices.</p></details>
       </section>
-      <section class="card"><div class="card-head"><h2>Duty assignments</h2><button class="btn sm" data-act="addDuty">+ Add</button></div><div class="list">${dutyRows}</div></section>
+      <section class="card"><div class="card-head"><h2>Time in position</h2><button class="btn sm" data-act="addDuty">+ Add</button></div>
+        ${(() => { const t = timeInPosition(ts); return `<p class="small" style="margin-bottom:8px"><b>${ymText(t.days)}</b> total as ${esc(T.title)} or assistant${t.cur ? ` \u00b7 current job since ${esc(fmt(t.cur.start))} (${ymText(daysBetween(t.cur.start, today()))})` : ''}</p>`; })()}
+        <div class="list">${dutyRows}</div></section>
       <nav class="tabs" style="grid-template-columns:repeat(${T.levels.length + (T.pubs ? 1 : 0)},1fr)">${tabs}</nav>
-      <div id="levelPane">${tab === 'reading' ? readingPane(T, ts) : levelPane(T, m, ts, T.levels.find(l => l.id === tab))}</div>`;
+      <div id="levelPane">${tab === 'reading' ? readingPane(T, ts) : levelPane(T, m, ts, T.levels.find(l => l.id === tab))}</div>
+      <p style="text-align:center;margin:18px 0 6px"><button class="link-btn" style="color:var(--warn)" data-act="delTrack">Remove this specialty track${m.capid === me().capid ? '' : ' from ' + esc(shortName(m))}</button></p>`;
     $('#app').dataset.track = T.id; $('#app').dataset.level = tab;
   }
   let setupOpen = null;
@@ -347,37 +418,50 @@
       ${trackChecks(chosen(m))}
       <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="savePick">Save</button></div>`);
   }
-  function memberModal(isNew) {
-    const m = isNew ? newMember() : M();
-    modalCtx = { kind: 'member', isNew, m };
-    openModal(`<h2>${isNew ? 'Member profile' : 'Edit member'}</h2>
+  function memberModal() {
+    const m = M(), r = S.roster[m.capid] || {}, self = m.capid === me().capid;
+    modalCtx = { kind: 'member', m };
+    openModal(`<h2>Edit member</h2>
       <p class="muted small">This prints on the bottom of each checklist.</p>
       <div class="grid g3">
         <label>Last name<input id="f_last" value="${esc(m.last)}" autocomplete="family-name"></label>
         <label>First name<input id="f_first" value="${esc(m.first)}" autocomplete="given-name"></label>
         <label>M.I.<input id="f_mi" value="${esc(m.mi)}" maxlength="2"></label>
-        <label>CAP grade<select id="f_grade"><option value="">Grade…</option>${GRADES.map(([grp, gs]) => `<optgroup label="${grp}">${gs.map(g => `<option${g === m.grade ? ' selected' : ''}>${g}</option>`).join('')}</optgroup>`).join('')}</select></label>
-        <label>CAPID<input id="f_capid" value="${esc(m.capid)}" inputmode="numeric"></label>
-        <label>Your initials<input id="f_ini" value="${esc(m.ini)}" maxlength="5" autocapitalize="characters" placeholder="${esc(initialsOf(m).toUpperCase())}"></label>
+        <label>CAP grade<select id="f_grade"><option value="">Grade…</option>${gradeOptions(m.grade)}</select></label>
+        <label>CAPID<input value="${esc(m.capid)}" disabled></label>
+        <label>Initials<input id="f_ini" value="${esc(m.ini)}" maxlength="5" autocapitalize="characters" placeholder="${esc(initialsOf(m).toUpperCase())}"></label>
       </div>
       ${charterFields('f', 'Unit charter no.', m.charter)}
-      ${isNew ? `<h3>Specialty tracks you\u2019re working on</h3>${trackChecks([])}<p class="muted tiny" style="margin-top:6px">You can change these any time with <b>Choose tracks</b> on the home screen.</p>` : ''}
-      <div class="actions">${!isNew && Object.keys(S.members).length > 1 ? '<button class="btn danger" data-act="delMember" style="margin-right:auto">Delete member</button>' : ''}
-        ${isNew && !M() ? '' : '<button class="btn" data-act="close">Cancel</button>'}<button class="btn primary" data-act="saveMember">Save</button></div>`);
+      ${isAdmin() && !self ? `<h3>Sign-in</h3>
+        <label>Access<select id="f_role"><option value="member"${r.role !== 'admin' ? ' selected' : ''}>Member — own record only</option><option value="admin"${r.role === 'admin' ? ' selected' : ''}>Admin — sees everyone</option></select></label>
+        <div class="row-btns" style="margin-top:10px"><button class="btn" data-act="resetPw">${r.login ? 'Reset password' : 'Create sign-in'}</button><button class="btn danger" data-act="delMember">Remove member</button></div>` : ''}
+      <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="saveMember">Save</button></div>`);
     charterChanged($('#f_sq'));
-    if (isNew && !M()) modalCtx.sticky = true;
   }
-  function saveMember() {
+  async function saveMember() {
     const m = modalCtx.m, v = id => $('#' + id).value.trim();
-    m.last = v('f_last'); m.first = v('f_first'); m.mi = v('f_mi').toUpperCase(); m.grade = v('f_grade'); m.capid = v('f_capid');
-    m.charter = charterValue('f');
-    if (modalCtx.isNew) m.sel = readChecks(); m.ini = v('f_ini').toUpperCase();
-    if (!m.last || !m.first) { toast('Enter at least a first and last name.'); return; }
-    const first = !Object.keys(S.members).length;
-    S.members[m.id] = m; S.cur = m.id; save(); closeModal(); route();
-    if (first && !S.help.hide) openHelp();
+    if (!v('f_last') || !v('f_first')) { toast('Enter at least a first and last name.'); return; }
+    m.last = v('f_last'); m.first = v('f_first'); m.mi = v('f_mi').toUpperCase(); m.grade = v('f_grade');
+    m.charter = charterValue('f'); m.ini = v('f_ini').toUpperCase();
+    const role = $('#f_role') && $('#f_role').value, r = S.roster[m.capid] || {};
+    save(m); closeModal(); rerender();
+    if (role && role !== (r.role || 'member') && r.login) await setRole(m, role);
   }
-
+  // Time in position: total and current service from a track's duty assignments
+  function timeInPosition(ts) {
+    const now = today();
+    const iv = (ts.duty || []).filter(d => d.start).map(d => ({ s: d.start, e: d.end || now })).filter(x => x.s < x.e).sort((a, b) => a.s < b.s ? -1 : 1);
+    const merged = []; iv.forEach(x => { const l = merged[merged.length - 1]; if (l && x.s <= l.e) { if (x.e > l.e) l.e = x.e; } else merged.push(Object.assign({}, x)); });
+    const days = merged.reduce((t, x) => t + daysBetween(x.s, x.e), 0);
+    const cur = (ts.duty || []).filter(d => d.start && !d.end).sort((a, b) => a.start < b.start ? -1 : 1)[0];
+    return { days, cur };
+  }
+  function ymText(days) {
+    const mo = Math.floor(days / 30.44), y = Math.floor(mo / 12), r = mo % 12;
+    if (!days) return 'none yet';
+    if (mo < 1) return days + ' day' + (days === 1 ? '' : 's');
+    return (y ? y + ' yr ' : '') + (r || !y ? r + ' mo' : '').trim();
+  }
   function qualModal(id) {
     const m = M(), q = id ? m.quals.find(x => x.id === id) : { id: uid(), code: '', name: '', date: '' };
     modalCtx = { kind: 'qual', q, isNew: !id };
@@ -396,13 +480,14 @@
     const m = M(); if (modalCtx.isNew) m.quals.push(q); save(); closeModal(); rerender();
   }
 
+  const dutyRoles = T => T.dutyRoles || (T.id === 'cc' ? ['Commander', 'Deputy Commander', 'Primary unit staff member'] : [T.title, 'Assistant ' + T.title]);
   function dutyModal(id) {
     const ts = TS(M(), $('#app').dataset.track);
-    const d = id ? ts.duty.find(x => x.id === id) : { id: uid(), role: 'Operations Officer', level: 'squadron', unit: M().charter || '', start: '', end: '' };
+    const d = id ? ts.duty.find(x => x.id === id) : { id: uid(), role: dutyRoles(TRACKS[$('#app').dataset.track])[0], level: 'squadron', unit: M().charter || '', start: '', end: '' };
     modalCtx = { kind: 'duty', d, ts, isNew: !id };
     openModal(`<h2>${id ? 'Edit' : 'Add'} duty assignment</h2>
       <div class="grid">
-        <label class="wide">Duty position<select id="d_role">${['Operations Officer', 'Assistant Operations Officer'].map(r => `<option${d.role === r ? ' selected' : ''}>${r}</option>`).join('')}</select></label>
+        <label class="wide">Duty position<select id="d_role">${dutyRoles(TRACKS[$('#app').dataset.track]).map(r => `<option${d.role === r ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select></label>
         <label class="wide">Level<select id="d_level">${ECHELONS.map(l => `<option value="${l}"${d.level === l ? ' selected' : ''}>${cap(l)}</option>`).join('')}</select></label>
         <div class="wide">${charterFields('d', 'Unit', d.unit)}</div>
         <label>Start date<input type="date" id="d_start" value="${esc(d.start)}"></label>
@@ -512,9 +597,9 @@
 
   // ---------- help ----------
   const HELP = [
-    ['Your profile', 'Your name, grade, CAPID and unit charter number print on the bottom of each official checklist. Tap <b>Edit</b> on the home screen to change them.'],
+    ['Your profile', 'Your name, grade, CAPID and unit charter number print on the bottom of each official checklist. Tap <b>Edit</b> on the home screen to change them. Squadron admins can see everyone’s progress from the roster and add to any record; members see only their own.'],
     ['PD levels and qualifications', 'On the home screen, enter the dates you completed each Professional Development level and add the ES / aircrew qualifications you hold (with the date earned from Ops Quals). Requirements like “Complete Level I” or “hold a qualification for 18 months” check themselves from these.'],
-    ['Start a track', 'Tap a specialty track. In <b>Track setup</b>, enter the date you started it, your OJT supervisor, and (later) each rating date your commander awards in eServices. Under <b>Duty assignments</b>, add your Ops Officer / Assistant Ops Officer jobs — service time is counted from these.'],
+    ['Start a track', 'Tap a specialty track. In <b>Track setup</b>, enter the date you started it, your OJT supervisor, and (later) each rating date your commander awards in eServices. Under <b>Time in position</b>, add each job you’ve held in that specialty (or as an assistant) — service-time requirements are counted from these.'],
     ['Sign off requirements', 'Tap any requirement to enter the date, initials (yours or your OJT supervisor’s) and notes. A green check means done. An amber clock means a time requirement is counting down — it shows the date it will be met.'],
     ['Print the checklist', 'At the bottom of each level, tap <b>Preview</b>, <b>Download</b>, <b>Print</b> or <b>Share</b> to get the official checklist filled in. Your commander can sign on screen. Use <b>Save backup</b> on the home screen now and then — your records live only on this device.']
   ];
@@ -665,103 +750,168 @@
       <div class="actions"><button class="btn" data-act="close">Close</button></div>`);
   }
 
-  // ---------- phone <-> computer sync (Worker + KV, see worker/sync.js) ----------
-  // The sync code is the only key to the records: anyone with it can see them, so keep it to yourself.
-  const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'.replace('L', '');
-  let syncTimer = null, syncing = false, pendingRender = false, syncMsg = '';
-  const fmtCode = k => k.replace(/(.{5})(?=.)/g, '$1-');
-  function newCode() { const a = new Uint8Array(20); crypto.getRandomValues(a); return Array.from(a, b => CODE_ABC[b % CODE_ABC.length]).join(''); }
-  function payload() { return { members: S.members, deleted: S.deleted || {} }; }
-  const sig = d => JSON.stringify([Object.keys(d.members || {}).sort().map(k => k + ':' + (d.members[k].updatedAt || 0)), Object.keys(d.deleted || {}).sort().map(k => k + ':' + d.deleted[k])]);
-  function mergeRemote(r) {
-    const del = Object.assign({}, r.deleted || {});
-    Object.keys(S.deleted || {}).forEach(k => { del[k] = Math.max(del[k] || 0, S.deleted[k]); });
-    Object.keys(r.members || {}).forEach(id => { const rm = r.members[id], lm = S.members[id]; if (!lm || (rm.updatedAt || 0) > (lm.updatedAt || 0)) S.members[id] = rm; });
-    Object.keys(del).forEach(id => { if (S.members[id] && (S.members[id].updatedAt || 0) <= del[id]) delete S.members[id]; });
-    S.deleted = del;
-    if (!S.members[S.cur]) S.cur = Object.keys(S.members)[0] || null;
+  // ---------- server: sign-in, saving and loading (worker/api.js) ----------
+  let flushTimer = null, flushing = false, pendingRender = false, syncMsg = '';
+  function setSyncMsg(t) { syncMsg = t; document.querySelectorAll('#syncStatus').forEach(el => { el.textContent = t; }); }
+  async function api(method, path, body) {
+    let r;
+    try { r = await fetch('api/' + path, { method, cache: 'no-store', headers: Object.assign({ 'content-type': 'application/json' }, S.auth ? { authorization: 'Bearer ' + S.auth.token } : {}), body: body ? JSON.stringify(body) : undefined }); }
+    catch (e) { const x = new Error('No connection'); x.offline = true; throw x; }
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401 && S.auth && path !== 'login') { signOut(true); }
+    if (!r.ok) { const x = new Error(j.error || 'Server error ' + r.status); x.status = r.status; throw x; }
+    return j;
   }
-  function queueSync() { if (!S.sync || !S.sync.key) return; S.sync.dirty = true; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), 1500); }
-  function setSyncMsg(t) { syncMsg = t; const el = $('#syncStatus'); if (el) el.textContent = t; }
-  async function syncNow(manual) {
-    if (!S.sync || !S.sync.key || syncing) return;
-    if (!navigator.onLine) { setSyncMsg('Offline \u2014 will sync when you\u2019re back online.'); return; }
-    syncing = true; setSyncMsg('Syncing\u2026');
+  function adopt(doc) {   // take the server's copy, then re-apply anything not yet sent
+    const id = doc.capid, mine = S.pending[id] || [];
+    S.members[id] = mine.length ? applyOps(doc, mine) : doc;
+    S.shadow[id] = JSON.stringify(S.members[id]);
+  }
+  function refresh() { if ($('#modal').hidden) rerender(); else pendingRender = true; }
+  function queueFlush() { setSyncMsg('Saving…'); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 700); }
+  async function flush() {
+    if (flushing || !S.auth) return; flushing = true;
     try {
-      const url = 'api/sync/' + S.sync.key;
-      const r = await fetch(url, { cache: 'no-store' });
-      let remote = null;
-      if (r.ok) remote = (await r.json()).data;
-      else if (r.status !== 404) throw new Error((await r.json().catch(() => ({}))).error || 'server error ' + r.status);
-      const before = sig(payload());
-      if (remote) mergeRemote(remote);
-      const changedHere = sig(payload()) !== before;
-      if (!remote || sig(payload()) !== sig(remote)) {
-        const w = await fetch(url, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload()) });
-        if (!w.ok) throw new Error((await w.json().catch(() => ({}))).error || 'server error ' + w.status);
+      for (const id of Object.keys(S.pending)) {
+        const ops = S.pending[id]; if (!ops || !ops.length) { delete S.pending[id]; continue; }
+        const n = ops.length;
+        try {
+          const j = await api('PATCH', 'members/' + id, { ops: ops.slice(0, n) });
+          S.pending[id] = (S.pending[id] || []).slice(n); if (!S.pending[id].length) delete S.pending[id];
+          adopt(j.member);
+        } catch (e) {
+          if (e.offline) { setSyncMsg('Offline — your changes are saved on this device and will be sent when you’re back online.'); return; }
+          if (e.status === 401) return;
+          delete S.pending[id]; toast('Couldn’t save: ' + e.message);
+        }
       }
-      S.sync.dirty = false; S.sync.last = Date.now(); persist();
-      setSyncMsg('Synced ' + new Date(S.sync.last).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
-      if (changedHere) { if ($('#modal').hidden) rerender(); else pendingRender = true; }
-      if (manual) toast('Synced.');
-    } catch (e) {
-      setSyncMsg('Couldn\u2019t sync: ' + e.message);
-      if (manual) toast('Couldn\u2019t sync: ' + e.message);
-    } finally { syncing = false; }
+      persist(); setSyncMsg('All changes saved ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+    } finally { flushing = false; persist(); }
   }
-  function syncCard() {
-    if (!S.sync || !S.sync.key) return `<section class="card"><div class="card-head"><h2>Phone &amp; computer</h2></div>
-      <p class="muted small">Use the same records on your phone and your computer. Turn on sync here, then enter the code it gives you on your other device.</p>
-      <div class="row-btns"><button class="btn primary" data-act="startSync">Turn on sync</button><button class="btn" data-act="joinSync">I have a sync code</button></div></section>`;
-    return `<section class="card"><div class="card-head"><h2>Phone &amp; computer</h2><span class="pill ok">Sync on</span></div>
-      <p class="muted small" style="margin-bottom:4px">Your sync code \u2014 enter it on your other device:</p>
-      <p style="font:700 20px/1.3 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.04em;margin:0 0 6px;word-break:break-all">${fmtCode(S.sync.key)}</p>
-      <p class="muted tiny" id="syncStatus">${esc(syncMsg || (S.sync.last ? 'Last synced ' + new Date(S.sync.last).toLocaleString() : ''))}</p>
-      <div class="row-btns"><button class="btn" data-act="syncNow">Sync now</button><button class="btn" data-act="copyCode">Copy code</button><button class="btn danger" data-act="stopSync">Turn off here</button></div>
-      <p class="muted tiny" style="margin:10px 0 0">Anyone with this code can see these records, so don\u2019t share it.</p></section>`;
+  async function pull() {
+    if (!S.auth) return;
+    try {
+      await flush();
+      const j = await api('GET', 'members');
+      const seen = {};
+      j.members.forEach(d => { seen[d.capid] = 1; adopt(d); });
+      Object.keys(S.members).forEach(id => { if (!seen[id] && !(S.pending[id] || []).length) { delete S.members[id]; delete S.shadow[id]; } });
+      S.roster = j.roster || {};
+      persist(); setSyncMsg('Up to date'); refresh();
+    } catch (e) { if (e.offline) setSyncMsg('Offline — showing the copy saved on this device.'); else if (e.status !== 401) setSyncMsg('Couldn’t load: ' + e.message); }
   }
-  async function startSync() { S.sync = { key: newCode() }; persist(); rerender(); await syncNow(true); }
-  function joinModal() {
-    modalCtx = { kind: 'join' };
-    openModal(`<h2>Sync with your other device</h2>
-      <p class="muted small">On the device you already use, open this app, go to the home screen, and find the <b>Phone &amp; computer</b> section. Type the code shown there.</p>
-      <label>Sync code<input id="j_code" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" style="font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.04em"></label>
-      <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="doJoin">Connect</button></div>`);
-    setTimeout(() => $('#j_code') && $('#j_code').focus(), 50);
+  async function afterSignIn(j) {
+    S.auth = { token: j.token, user: j.user }; S.cur = j.user.capid; persist();
+    await pull(); await migrateLegacy();
+    location.hash = '#/'; route();
+    if (j.mustChange) pwModal(true); else if (!S.help.hide) openHelp();
   }
-  async function doJoin() {
-    const k = String($('#j_code').value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (k.length !== 20) { toast('The code is 20 letters and numbers \u2014 check it and try again.'); return; }
-    const r = await fetch('api/sync/' + k, { cache: 'no-store' }).catch(() => null);
-    if (!r) { toast('No connection \u2014 try again when you\u2019re online.'); return; }
-    if (r.status === 404) { toast('No records found for that code. Check it, and make sure the other device has synced.'); return; }
-    if (!r.ok) { toast('Couldn\u2019t connect: ' + ((await r.json().catch(() => ({}))).error || r.status)); return; }
-    S.sync = { key: k }; mergeRemote((await r.json()).data); persist(); closeModal(); location.hash = '#/'; route();
-    await syncNow(); toast('Connected \u2014 your records are on this device now.');
-    if (!S.help.hide && M()) openHelp();
+  async function doLogin() {
+    const capid = $('#l_capid').value.replace(/\D/g, ''), pw = $('#l_pw').value;
+    if (!capid || !pw) { toast('Enter your CAPID and password.'); return; }
+    try { await afterSignIn(await api('POST', 'login', { capid, password: pw })); } catch (e) { toast(e.offline ? 'No connection — try again when you’re online.' : e.message); }
   }
-  function copyCode() {
-    const t = fmtCode(S.sync.key);
-    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Code copied.'), () => toast('Couldn\u2019t copy \u2014 write it down instead.'));
+  function signOut(expired) {
+    S = { v: 2, auth: null, cur: null, members: {}, shadow: {}, pending: {}, roster: {}, help: S.help || {} }; persist();
+    location.hash = '#/'; closeModal(); route(); if (expired) toast('Please sign in again.');
   }
+  function setupModal() {
+    modalCtx = { kind: 'setup' };
+    openModal(`<h2>First-time setup</h2><p class="muted small">Creates an admin sign-in using the setup code. Use it once for yourself; add everyone else (including other admins) from the roster.</p>
+      <label>Setup code<input id="s_code" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></label>
+      <div class="grid" style="margin-top:10px"><label>First name<input id="s_first"></label><label>Last name<input id="s_last"></label>
+      <label>CAP grade<select id="s_grade"><option value="">Grade…</option>${gradeOptions('')}</select></label><label>CAPID<input id="s_capid" inputmode="numeric"></label>
+      <label class="wide">Password (8+ characters)<input id="s_pw" type="password" autocomplete="new-password"></label></div>
+      <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="doSetup">Create admin sign-in</button></div>`);
+  }
+  async function doSetup() {
+    const v = id => $('#' + id).value.trim();
+    try { const j = await api('POST', 'setup', { code: v('s_code'), first: v('s_first'), last: v('s_last'), grade: v('s_grade'), capid: v('s_capid'), password: $('#s_pw').value }); closeModal(); await afterSignIn(j); }
+    catch (e) { toast(e.offline ? 'No connection.' : e.message); }
+  }
+  function pwModal(forced) {
+    modalCtx = { kind: 'pw', sticky: !!forced };
+    openModal(`<h2>${forced ? 'Choose your own password' : 'Change password'}</h2>${forced ? '<p class="muted small">You signed in with a temporary password. Pick one only you know.</p>' : ''}
+      <label>Current password<input id="p_cur" type="password" autocomplete="current-password"></label>
+      <label style="margin-top:10px">New password (8+ characters)<input id="p_new" type="password" autocomplete="new-password"></label>
+      <label style="margin-top:10px">New password again<input id="p_new2" type="password" autocomplete="new-password"></label>
+      <div class="actions">${forced ? '' : '<button class="btn" data-act="close">Cancel</button>'}<button class="btn primary" data-act="doPw">Save password</button></div>`);
+  }
+  async function doPw() {
+    if ($('#p_new').value !== $('#p_new2').value) { toast('The new passwords don’t match.'); return; }
+    try { const j = await api('POST', 'password', { current: $('#p_cur').value, next: $('#p_new').value }); S.auth.token = j.token; persist(); closeModal(); toast('Password changed.'); }
+    catch (e) { toast(e.offline ? 'No connection.' : e.message); }
+  }
+  const tempPw = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = new Uint8Array(10); crypto.getRandomValues(r); return Array.from(r, b => a[b % a.length]).join(''); };
+  function addMemberModal() {
+    modalCtx = { kind: 'add' };
+    openModal(`<h2>Add a member</h2><p class="muted small">Creates their sign-in. Give them their CAPID and the temporary password below; they’ll choose their own the first time they sign in.</p>
+      <div class="grid g3"><label>Last name<input id="a_last"></label><label>First name<input id="a_first"></label><label>M.I.<input id="a_mi" maxlength="2"></label>
+      <label>CAP grade<select id="a_grade"><option value="">Grade…</option>${gradeOptions('')}</select></label><label>CAPID<input id="a_capid" inputmode="numeric"></label>
+      <label>Access<select id="a_role"><option value="member">Member — own record only</option><option value="admin">Admin — sees everyone</option></select></label></div>
+      <label style="margin-top:10px">Temporary password<input id="a_pw" value="${tempPw()}" autocomplete="off" spellcheck="false" style="font-family:ui-monospace,Menlo,Consolas,monospace"></label>
+      <h3>Specialty tracks they’re working on</h3>${trackChecks([])}
+      <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="doAdd">Add member</button></div>`);
+  }
+  async function doAdd() {
+    const v = id => $('#' + id).value.trim(), sel = readChecks();
+    try {
+      const j = await api('POST', 'users', { capid: v('a_capid'), first: v('a_first'), last: v('a_last'), grade: v('a_grade'), role: v('a_role'), password: v('a_pw') });
+      adopt(j.member); const m = S.members[j.member.capid];
+      if (v('a_mi')) m.mi = v('a_mi').toUpperCase(); m.sel = sel; m.charter = m.charter || (M() && M().charter) || '';
+      save(m); S.roster[m.capid] = { first: m.first, last: m.last, grade: m.grade, role: v('a_role'), login: true };
+      const pw = v('a_pw'); closeModal(); refresh();
+      openModal(`<h2>Member added</h2><p>Give <b>${esc(shortName(m))}</b> these to sign in at <b>${esc(location.host)}</b>:</p>
+        <p style="font:600 18px/1.6 ui-monospace,Menlo,Consolas,monospace">CAPID ${esc(m.capid)}<br>Password ${esc(pw)}</p>
+        <p class="muted small">They’ll be asked to choose their own password the first time.</p><div class="actions"><button class="btn primary" data-act="close">Done</button></div>`);
+    } catch (e) { toast(e.offline ? 'No connection.' : e.message); }
+  }
+  async function resetSignIn(m) {
+    const pw = tempPw(), r = S.roster[m.capid] || {};
+    if (!confirm((r.login ? 'Reset the password for ' : 'Create a sign-in for ') + shortName(m) + '?')) return;
+    try {
+      await api('POST', 'users', { capid: m.capid, first: m.first, last: m.last, grade: m.grade, role: r.role || 'member', password: pw });
+      S.roster[m.capid] = Object.assign({}, r, { login: true, role: r.role || 'member' }); persist(); closeModal(); refresh();
+      openModal(`<h2>Temporary password</h2><p>${esc(shortName(m))} signs in with:</p><p style="font:600 18px/1.6 ui-monospace,Menlo,Consolas,monospace">CAPID ${esc(m.capid)}<br>Password ${esc(pw)}</p>
+        <p class="muted small">They’ll choose their own password when they sign in.</p><div class="actions"><button class="btn primary" data-act="close">Done</button></div>`);
+    } catch (e) { toast(e.offline ? 'No connection.' : e.message); }
+  }
+  async function setRole(m, role) {
+    const r = S.roster[m.capid] || {};
+    try { await api('POST', 'users', { capid: m.capid, first: m.first, last: m.last, grade: m.grade, role }); S.roster[m.capid] = Object.assign({}, r, { role }); persist(); toast(shortName(m) + ' is now ' + (role === 'admin' ? 'an admin.' : 'a member.')); }
+    catch (e) { toast(e.offline ? 'No connection.' : e.message); }
+  }
+  async function removeMember(m) {
+    if (!confirm('Remove ' + shortName(m) + '? This deletes their sign-in and all their training records. It can’t be undone.')) return;
+    try { await api('DELETE', 'users/' + m.capid); delete S.members[m.capid]; delete S.shadow[m.capid]; delete S.pending[m.capid]; delete S.roster[m.capid]; persist(); closeModal(); location.hash = '#/'; route(); toast('Member removed.'); }
+    catch (e) { toast(e.offline ? 'No connection.' : e.message); }
+  }
+  // Records kept on this device by the earlier version of the app get uploaded once, after sign-in.
+  async function migrateLegacy() {
+    const L = legacy(); if (!L || localStorage.getItem('cap-st-migrated')) return;
+    let n = 0, skipped = 0;
+    Object.values(L.members).forEach(old => {
+      const id = String(old.capid || '').replace(/\D/g, '');
+      if (!id || !(isAdmin() || id === me().capid)) { skipped++; return; }
+      const cur = S.members[id];
+      if (cur && Object.keys(cur.tracks || {}).length) return;      // the server copy already has training records
+      const doc = JSON.parse(JSON.stringify(old)); delete doc.updatedAt; doc.id = id; doc.capid = id;
+      if (cur) ['first', 'last', 'grade'].forEach(k => { if (!doc[k]) doc[k] = cur[k]; });
+      S.members[id] = doc; save(doc); n++;
+    });
+    try { localStorage.setItem('cap-st-migrated', '1'); } catch (e) {}
+    if (n) { await flush(); toast('Moved ' + n + ' record' + (n === 1 ? '' : 's') + ' from this device to your account.'); }
+    if (skipped) console.warn(skipped + ' old record(s) without a CAPID were not uploaded.');
+  }
+  const gradeOptions = cur => GRADES.map(([grp, gs]) => `<optgroup label="${grp}">${gs.map(g => `<option${g === cur ? ' selected' : ''}>${g}</option>`).join('')}</optgroup>`).join('');
 
   // ---------- backup ----------
   function exportBackup() {
-    const data = JSON.stringify(S, null, 1), name = 'specialty-tracks-backup-' + today() + '.json';
+    const data = JSON.stringify({ exported: new Date().toISOString(), by: me().capid, members: S.members }, null, 1), name = 'specialty-tracks-backup-' + today() + '.json';
     const f = new File([data], name, { type: 'application/json' });
     if (isIOS && navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], title: name }).catch(() => {}); return; }
     const a = document.createElement('a'); a.href = blobUrl(data, 'application/json'); a.download = name; document.body.appendChild(a); a.click(); a.remove();
   }
-  $('#importFile').addEventListener('change', async e => {
-    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-    try {
-      const d = JSON.parse(await f.text()); if (!d || !d.members) throw new Error('not a backup file');
-      const n = Object.keys(d.members).length;
-      if (!confirm('Restore ' + n + ' member record' + (n === 1 ? '' : 's') + ' from this backup? Members with the same record on this device will be replaced.')) return;
-      Object.values(d.members).forEach(x => { x.updatedAt = Date.now(); }); Object.assign(S.members, d.members); if (!S.cur || !S.members[S.cur]) S.cur = d.cur || Object.keys(d.members)[0];
-      S.help = Object.assign({}, d.help, S.help); save(); location.hash = '#/'; route(); toast('Backup restored.');
-    } catch (err) { toast('Could not read that file: ' + err.message); }
-  });
 
   // ---------- events ----------
   const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { console.error(e); toast('Something went wrong: ' + e.message); } };
@@ -770,15 +920,25 @@
     const act = t.dataset.act;
     switch (act) {
       case 'close': closeModal(); break;
-      case 'addMember': memberModal(true); break;
-      case 'editMember': memberModal(false); break;
-      case 'saveMember': saveMember(); break;
+      case 'addMember': addMemberModal(); break;
+      case 'doAdd': await doAdd(); break;
+      case 'editMember': memberModal(); break;
+      case 'saveMember': await saveMember(); break;
+      case 'resetPw': await resetSignIn(modalCtx.m); break;
+      case 'login': await doLogin(); break;
+      case 'setupModal': setupModal(); break;
+      case 'doSetup': await doSetup(); break;
+      case 'pwModal': pwModal(false); break;
+      case 'doPw': await doPw(); break;
+      case 'signOut': if (!Object.keys(S.pending).length || confirm('Some changes haven\u2019t been sent yet. Sign out anyway and lose them?')) signOut(); break;
+      case 'delTrack': {
+        const m = M(), tid = $('#app').dataset.track, T = TRACKS[tid];
+        if (!confirm('Remove the ' + T.title + ' track' + (m.capid === me().capid ? '' : ' from ' + shortName(m)) + '? Everything logged in it will be deleted.')) return;
+        delete m.tracks[tid]; m.sel = chosen(m).filter(x => x !== tid); save(m); location.hash = isAdmin() ? '#/m/' + m.capid : '#/'; toast(T.title + ' removed.'); break;
+      }
       case 'pickTracks': pickModal(); break;
       case 'savePick': { M().sel = readChecks(); save(); closeModal(); rerender(); break; }
-      case 'delMember': {
-        const m = M(); if (!confirm('Delete ' + shortName(m) + ' and all their training records from this device?')) return;
-        S.deleted = S.deleted || {}; S.deleted[m.id] = Date.now(); delete S.members[m.id]; S.cur = Object.keys(S.members)[0] || null; save(); closeModal(); location.hash = '#/'; route(); break;
-      }
+      case 'delMember': await removeMember(modalCtx.m); break;
       case 'addQual': qualModal(); break;
       case 'editQual': qualModal(t.dataset.id); break;
       case 'saveQual': saveQual(); break;
@@ -805,13 +965,6 @@
       case 'clearSig': { const ts = TS(M(), $('#app').dataset.track); delete (ts.cmd[$('#app').dataset.level] || {}).sig; save(); rerender(); break; }
       case 'pdf': await pdfAction(t.dataset.mode, !!t.dataset.all); break;
       case 'export': exportBackup(); break;
-      case 'startSync': await startSync(); break;
-      case 'joinSync': joinModal(); break;
-      case 'doJoin': await doJoin(); break;
-      case 'syncNow': await syncNow(true); break;
-      case 'copyCode': copyCode(); break;
-      case 'stopSync': if (confirm('Stop syncing on this device? Your records stay here; they just won\u2019t update from your other devices.')) { delete S.sync; persist(); rerender(); } break;
-      case 'import': $('#importFile').click(); break;
       case 'helpNext': helpStep++; drawHelp(); break;
       case 'helpBack': helpStep--; drawHelp(); break;
       case 'helpDone': closeModal(); break;
@@ -822,7 +975,6 @@
     if (t.dataset.ch) { charterChanged(t); return; }
     if (t.dataset.entryDate != null && modalCtx && modalCtx.entries) { readEntries(); syncEntryDate(); return; }
     if (t.id === 'helpHide') { S.help.hide = t.checked; persist(); return; }
-    if (t.id === 'switchMember') { S.cur = t.value; persist(); route(); return; }
     if (!m) return;
     if (t.dataset.pd) { if (t.value) m.pd[t.dataset.pd] = t.value; else delete m.pd[t.dataset.pd]; save(); return; }
     const tid = $('#app').dataset.track; if (!tid) return;
@@ -833,6 +985,7 @@
   });
   document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.ch) charterChanged(e.target); });
   $('#helpBtn').addEventListener('click', openHelp);
+  addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target.id === 'l_pw' || e.target.id === 'l_capid')) doLogin(); });
   addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden && !(modalCtx && modalCtx.sticky)) closeModal(); });
 
   let tt;
@@ -849,10 +1002,10 @@
 
   // first run
   route();
-  if (M() && !S.help.hide) openHelp();
-  if (S.sync && S.sync.key) syncNow();
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
-  addEventListener('online', () => syncNow());
+  if (S.auth) pull();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull(); });
+  addEventListener('online', () => pull());
+  setInterval(() => { if (document.visibilityState === 'visible' && $('#modal').hidden) pull(); }, 60000);
   // test hook
-  window.__ST = { syncNow, evalAuto, itemState, addMonths, buildPdf, get S() { return S; } };
+  window.__ST = { pull, flush, evalAuto, itemState, addMonths, buildPdf, get S() { return S; } };
 })();

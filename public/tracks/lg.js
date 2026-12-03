@@ -73,7 +73,11 @@ window.TRACKS["lg"] = {
       },
       {
        "id": "i15",
-       "text": "Complete 6 months of experience as assistant or primary logistics officer, supply officer or transportation officer."
+       "text": "Complete 6 months of experience as assistant or primary logistics officer, supply officer or transportation officer.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       },
       {
        "id": "i16",
@@ -348,7 +352,12 @@ window.TRACKS["lg"] = {
       },
       {
        "id": "i19",
-       "text": "Complete 12 months of experience as a primary logistics officer, supply officer or transportation officer after award of Technician rating."
+       "text": "Complete 12 months of experience as a primary logistics officer, supply officer or transportation officer after award of Technician rating.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech"
+       }
       },
       {
        "id": "i20",
@@ -647,7 +656,12 @@ window.TRACKS["lg"] = {
       },
       {
        "id": "i16",
-       "text": "Complete 18 months of experience as a primary logistics officer, supply officer or transportation officer after award of Senior rating IAW requirements on page 15."
+       "text": "Complete 18 months of experience as a primary logistics officer, supply officer or transportation officer after award of Senior rating IAW requirements on page 15.",
+       "auto": {
+        "type": "duty",
+        "months": 18,
+        "after": "senior"
+       }
       },
       {
        "id": "i17",

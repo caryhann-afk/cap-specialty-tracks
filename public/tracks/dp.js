@@ -57,7 +57,11 @@ window.TRACKS["dp"] = {
       },
       {
        "id": "i11",
-       "text": "Complete six (6) months experience as a Personnel Officer."
+       "text": "Complete six (6) months experience as a Personnel Officer.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       }
      ]
     }
@@ -279,7 +283,12 @@ window.TRACKS["dp"] = {
       },
       {
        "id": "i17",
-       "text": "Complete 12 months experience as a Personnel Officer at the Technician level."
+       "text": "Complete 12 months experience as a Personnel Officer at the Technician level.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech"
+       }
       }
      ]
     }
@@ -543,7 +552,12 @@ window.TRACKS["dp"] = {
       },
       {
        "id": "i14",
-       "text": "Complete18 months experience as a Personnel Officer or assistant, 6 months of which must be at the group level or higher with a senior level personnel rating."
+       "text": "Complete18 months experience as a Personnel Officer or assistant, 6 months of which must be at the group level or higher with a senior level personnel rating.",
+       "auto": {
+        "type": "duty",
+        "months": 18,
+        "after": "senior"
+       }
       }
      ]
     }

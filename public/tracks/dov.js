@@ -65,7 +65,11 @@ window.TRACKS["dov"] = {
       },
       {
        "id": "i13",
-       "text": "Successfully serve for a minimum of 6 months as an assistant or primary Standardization/Evaluation officer. Service may combine assistant or primary experience."
+       "text": "Successfully serve for a minimum of 6 months as an assistant or primary Standardization/Evaluation officer. Service may combine assistant or primary experience.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       },
       {
        "id": "i14",
@@ -319,7 +323,12 @@ window.TRACKS["dov"] = {
       },
       {
        "id": "i14",
-       "text": "Successfully serve for a minimum of 12 months as an assistant or primary Standardization/Evaluation officer at the Technician level."
+       "text": "Successfully serve for a minimum of 12 months as an assistant or primary Standardization/Evaluation officer at the Technician level.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech"
+       }
       },
       {
        "id": "i15",
@@ -562,7 +571,12 @@ window.TRACKS["dov"] = {
       },
       {
        "id": "i9",
-       "text": "Successfully serve for a minimum of 18 months as an assistant or primary Standardization/Evaluation officer at the Senior level."
+       "text": "Successfully serve for a minimum of 18 months as an assistant or primary Standardization/Evaluation officer at the Senior level.",
+       "auto": {
+        "type": "duty",
+        "months": 18,
+        "after": "senior"
+       }
       },
       {
        "id": "i10",

@@ -49,7 +49,11 @@ window.TRACKS["pa"] = {
       },
       {
        "id": "i9",
-       "text": "Successfully serve for a minimum of 6 months as an assistant or primary public affairs officer. Service may combine assistant or primary experience."
+       "text": "Successfully serve for a minimum of 6 months as an assistant or primary public affairs officer. Service may combine assistant or primary experience.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       },
       {
        "id": "i10",
@@ -250,7 +254,12 @@ window.TRACKS["pa"] = {
       },
       {
        "id": "i13",
-       "text": "Successfully serve for a minimum of 12 months as a Public Affairs Officer at the technician level."
+       "text": "Successfully serve for a minimum of 12 months as a Public Affairs Officer at the technician level.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech"
+       }
       }
      ]
     }
@@ -463,7 +472,12 @@ window.TRACKS["pa"] = {
       },
       {
        "id": "i10",
-       "text": "Successfully serve for a minimum of 18 months as a Public Affairs Officer at the senior level."
+       "text": "Successfully serve for a minimum of 18 months as a Public Affairs Officer at the senior level.",
+       "auto": {
+        "type": "duty",
+        "months": 18,
+        "after": "senior"
+       }
       }
      ]
     }

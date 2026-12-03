@@ -99,7 +99,11 @@ window.TRACKS["ig"] = {
       },
       {
        "id": "i19",
-       "text": "Serve at least six months as an assistant at the wing level."
+       "text": "Serve at least six months as an assistant at the wing level.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       },
       {
        "id": "i20",
@@ -196,7 +200,11 @@ window.TRACKS["ig"] = {
       },
       {
        "id": "i18",
-       "text": "Serve as a Wing/Region IG and/or Assistant IG for a minimum of 1 year."
+       "text": "Serve as a Wing/Region IG and/or Assistant IG for a minimum of 1 year.",
+       "auto": {
+        "type": "duty",
+        "months": 12
+       }
       }
      ]
     }
@@ -285,7 +293,12 @@ window.TRACKS["ig"] = {
       },
       {
        "id": "i17",
-       "text": "Serve as a wing and/or region IG or on the IG staff at national level for more than 2 years; or upon recommendation by a wing or region IG an assistant who has served for a period of more than 2 years may apply for a master rating."
+       "text": "Serve as a wing and/or region IG or on the IG staff at national level for more than 2 years; or upon recommendation by a wing or region IG an assistant who has served for a period of more than 2 years may apply for a master rating.",
+       "auto": {
+        "type": "duty",
+        "months": 24,
+        "minLevel": "wing"
+       }
       },
       {
        "id": "i18",

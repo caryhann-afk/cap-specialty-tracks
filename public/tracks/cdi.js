@@ -49,7 +49,11 @@ window.TRACKS["cdi"] = {
       },
       {
        "id": "i9",
-       "text": "Be active in the role as a CDI six (6) months at the Squadron level since being appointed CDI."
+       "text": "Be active in the role as a CDI six (6) months at the Squadron level since being appointed CDI.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       }
      ]
     }
@@ -189,7 +193,12 @@ window.TRACKS["cdi"] = {
       },
       {
        "id": "i10",
-       "text": "Be active in the role as CDI for twelve (12) months after receiving the Technician rating."
+       "text": "Be active in the role as CDI for twelve (12) months after receiving the Technician rating.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech"
+       }
       }
      ]
     }
@@ -330,7 +339,12 @@ window.TRACKS["cdi"] = {
       },
       {
        "id": "i8",
-       "text": "Be active in your role as a CDI for eighteen (18) months since receiving the Senior rating."
+       "text": "Be active in your role as a CDI for eighteen (18) months since receiving the Senior rating.",
+       "auto": {
+        "type": "duty",
+        "months": 18,
+        "after": "senior"
+       }
       }
      ]
     }

@@ -44,7 +44,10 @@ When CAP revises a pamphlet, download it, re-run the matching build script, and 
 - Fills in the official Technician / Senior / Master Level Training Checklist (initials + dates, name, grade, CAPID, unit, optional commander signature and date) — preview, download, print, share
 - Several members on one device (for OJT supervisors), backup/restore to a JSON file
 - Works offline; data is kept on the device (localStorage)
-- Phone ↔ computer sync with a 20-character sync code (Worker + Workers KV)
+- Sign-in by CAPID + password. **Admins** see the squadron roster with everyone's progress and can add to any record, create sign-ins, reset passwords and remove members. **Members** see and edit only their own record.
+- Records are stored in Workers KV (`worker/api.js`); each device keeps an offline copy and sends changes as small edits, so two people editing one record don't overwrite each other
+- Time in position on every track (duty assignments, total and current service) with automatic service-time checks
+- Remove a specialty track that was added by mistake
 
 ## Adding a track
 1. Put the track's checklist pages in `public/tracks/<id>-checklists.pdf`.

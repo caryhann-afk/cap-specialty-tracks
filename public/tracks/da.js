@@ -53,7 +53,11 @@ window.TRACKS["da"] = {
       },
       {
        "id": "i10",
-       "text": "Complete 6 months experience as an administrative officer or assistant."
+       "text": "Complete 6 months experience as an administrative officer or assistant.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       },
       {
        "id": "i11",
@@ -264,7 +268,12 @@ window.TRACKS["da"] = {
       },
       {
        "id": "i8",
-       "text": "Complete 12 months experience as an administrative officer or director of administration or assistant at the technician level."
+       "text": "Complete 12 months experience as an administrative officer or director of administration or assistant at the technician level.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech"
+       }
       }
      ]
     }
@@ -406,11 +415,21 @@ window.TRACKS["da"] = {
       },
       {
        "id": "i5",
-       "text": "Serve as a unit administrative officer or director of administration or assistant for 18 months since receiving your senior rating in administration."
+       "text": "Serve as a unit administrative officer or director of administration or assistant for 18 months since receiving your senior rating in administration.",
+       "auto": {
+        "type": "duty",
+        "months": 18,
+        "after": "senior"
+       }
       },
       {
        "id": "i6",
-       "text": "Serve as administrative officer or assistant at the group or higher for six months or more (may be include in or be concurrent with the 18 months above) OR provide administrative assistance at a multi-unit activity lasting 40 hours or more, preferably in a cadet program or an aerospace activity OR become rated in the administrative function according to ICS standards."
+       "text": "Serve as administrative officer or assistant at the group or higher for six months or more (may be include in or be concurrent with the 18 months above) OR provide administrative assistance at a multi-unit activity lasting 40 hours or more, preferably in a cadet program or an aerospace activity OR become rated in the administrative function according to ICS standards.",
+       "auto": {
+        "type": "duty",
+        "months": 6,
+        "minLevel": "group"
+       }
       },
       {
        "id": "i7",

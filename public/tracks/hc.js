@@ -41,7 +41,11 @@ window.TRACKS["hc"] = {
       },
       {
        "id": "i7",
-       "text": "Be active in the role as a Chaplain six (6) months at the Squadron level since being appointed Chaplain."
+       "text": "Be active in the role as a Chaplain six (6) months at the Squadron level since being appointed Chaplain.",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       }
      ]
     }
@@ -151,7 +155,12 @@ window.TRACKS["hc"] = {
       },
       {
        "id": "i7",
-       "text": "Be active in the role as Chaplain for twelve (12) months after receiving the Technician rating."
+       "text": "Be active in the role as Chaplain for twelve (12) months after receiving the Technician rating.",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "tech"
+       }
       }
      ]
     }
@@ -265,7 +274,12 @@ window.TRACKS["hc"] = {
       },
       {
        "id": "i8",
-       "text": "Be active in your role as a Chaplain for eighteen (18) months since receiving the Senior rating."
+       "text": "Be active in your role as a Chaplain for eighteen (18) months since receiving the Senior rating.",
+       "auto": {
+        "type": "duty",
+        "months": 18,
+        "after": "senior"
+       }
       }
      ]
     }

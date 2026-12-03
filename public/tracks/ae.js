@@ -71,7 +71,11 @@ window.TRACKS["ae"] = {
      "items": [
       {
        "id": "i12",
-       "text": "Complete 6 months experience as an AEO/Assistant AEO according to the provisions on page 8. Dates of Service: from to"
+       "text": "Complete 6 months experience as an AEO/Assistant AEO according to the provisions on page 8. Dates of Service: from to",
+       "auto": {
+        "type": "duty",
+        "months": 6
+       }
       }
      ]
     }
@@ -308,7 +312,12 @@ window.TRACKS["ae"] = {
      "items": [
       {
        "id": "i17",
-       "text": "Complete an additional 6 months experience as an AEO/Assistant according to the provisions on page 12. Dates of service: from to"
+       "text": "Complete an additional 6 months experience as an AEO/Assistant according to the provisions on page 12. Dates of service: from to",
+       "auto": {
+        "type": "duty",
+        "months": 6,
+        "after": "tech"
+       }
       }
      ]
     }
@@ -594,7 +603,12 @@ window.TRACKS["ae"] = {
      "items": [
       {
        "id": "i18",
-       "text": "Complete an additional 12 months experience as an AEO/Assistant according to the provisions on page 16. Dates: from to"
+       "text": "Complete an additional 12 months experience as an AEO/Assistant according to the provisions on page 16. Dates: from to",
+       "auto": {
+        "type": "duty",
+        "months": 12,
+        "after": "senior"
+       }
       }
      ]
     }
