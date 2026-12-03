@@ -885,7 +885,7 @@
   function drawAdmins() {
     const el = $('#adminList'); if (!el || !admins) return;
     el.innerHTML = admins.map(c => `<div class="list-row"><div class="grow"><b>${esc(nameOf(c))}</b> <span class="muted tiny">CAPID ${esc(c)}</span></div>
-      ${c === '776705' ? '<span class="muted tiny">Owner</span>' : c === '775660' ? '<span class="muted tiny">Education Officer</span>' : `<button class="link-btn" style="color:var(--warn)" data-act="delAdmin" data-id="${c}">Remove</button>`}</div>`).join('');
+      ${c === '776705' ? '<span class="muted tiny">Owner</span>' : c === '524438' ? '<span class="muted tiny">Squadron Commander</span>' : c === '775660' ? '<span class="muted tiny">Education Officer</span>' : `<button class="link-btn" style="color:var(--warn)" data-act="delAdmin" data-id="${c}">Remove</button>`}</div>`).join('');
   }
   async function saveAdmins(list, removed) {
     try { const j = await api('POST', 'admins', { admins: list, removed }); admins = j.admins; if (j.token) { S.auth.token = j.token; persist(); } drawAdmins(); }

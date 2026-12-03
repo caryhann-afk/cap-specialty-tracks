@@ -4,7 +4,7 @@
 // KV keys:  m:<capid> member record   idx  roster index   cfg:secret  token signing key   cfg:admin  changed admin code
 const DEFAULT_CODE_HASH = '787d50044ff324ff86f0fe38f85766d664f1298e5863e958aec857d7108eee6e';   // SHA-256 of the original admin code (until an admin changes it)
 const FIRST_ADMIN = '776705';   // owner: can always use admin sync; adds the others in the app
-const BUILT_IN_ADMINS = [FIRST_ADMIN, '775660'];   // 1st Lt Lawrence G. Wilkes, Education Officer
+const BUILT_IN_ADMINS = [FIRST_ADMIN, '524438', '775660'];   // Capt Nathaniel J. Wilkie, Squadron Commander; 1st Lt Lawrence G. Wilkes, Education Officer
 const ITER = 20000;   // admin code hashing
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_DOC = 3 * 1024 * 1024;
