@@ -1065,6 +1065,15 @@
   });
   document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.ch) charterChanged(e.target); });
   $('#helpBtn').addEventListener('click', openHelp);
+  // Force refresh: send unsaved changes, drop the app's cached files, get the newest version and the latest records
+  $('#refreshBtn').addEventListener('click', async () => {
+    const b = $('#refreshBtn'); b.disabled = true; b.textContent = 'Refreshing\u2026';
+    try { if (S.auth) await flush(); } catch (e) {}
+    if (Object.keys(S.pending).length) toast('Some changes are still waiting to send (offline). They\u2019re kept on this device.');
+    try { if (window.caches) for (const k of await caches.keys()) await caches.delete(k); } catch (e) {}
+    try { if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) await r.update(); } catch (e) {}
+    location.reload();
+  });
   addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'x_code') doAdmin(); });
   addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden && !(modalCtx && modalCtx.sticky)) closeModal(); });
 
