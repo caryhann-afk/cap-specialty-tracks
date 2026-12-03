@@ -185,6 +185,16 @@
     return { n, d, pct: n ? Math.round(d / n * 100) : 0 };
   }
   // Tracks in pamphlet order; the member's chosen tracks (old profiles: any track they've started, else Operations)
+  // Time in training on every track: the Operations track's rule (6 / 12 / 18 months) is added to any level whose pamphlet
+  // doesn't already have its own training-time requirement. These aren't printed on the official CAPP checklists.
+  const TT = { tech: ['enrolled', 6, 'Train towards the Technician level of this specialty track for at least 6 months'],
+               senior: ['tech', 12, 'Train in the Technician level of this specialty track for at least 12 months'],
+               master: ['senior', 18, 'Train in the Senior level of this specialty track for at least 18 months'] };
+  Object.values(TRACKS).forEach(T => T.levels.forEach(lv => {
+    const has = lv.sections.some(sec => sec.items.some(it => it.auto && it.auto.type === 'since'));
+    const r = TT[lv.id]; if (has || !r) return;
+    lv.sections.push({ name: 'Time in Training', items: [{ id: 'tt', text: r[2], auto: { type: 'since', from: r[0], months: r[1] }, hint: 'Squadron standard for every track (from the Operations Officer guide) \u2014 counted automatically from your track start and rating dates. Not printed on the official checklist.' }] });
+  }));
   const TRACK_LIST = Object.values(TRACKS).sort((a, b) => { const k = t => t.pub.replace(/[^\d-]/g, '').split('-').map(Number); const x = k(a), y = k(b); return (x[0] - y[0]) || ((x[1] || 0) - (y[1] || 0)) || a.title.localeCompare(b.title); });
   function chosen(m) { if (!Array.isArray(m.sel)) m.sel = Object.keys(m.tracks || {}).filter(id => TRACKS[id]); return m.sel.filter(id => TRACKS[id]); }
   // Training time: since the track start date, and on the current level since the previous rating was awarded
