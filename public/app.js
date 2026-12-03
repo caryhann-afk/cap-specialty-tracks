@@ -304,18 +304,23 @@
       <div class="row-btns"><button class="btn" data-act="export">Save a backup file</button><button class="btn" data-act="adminModal">Admin sync code</button></div></section>`;
   }
   function renderWelcome() {
+    if (oldProfile) { $('#app').innerHTML = `<section class="card"><h2>Welcome back${oldProfile.first ? ', ' + esc(oldProfile.first) : ''}</h2><p class="muted small" style="margin-top:6px">The app now saves records to the squadron so they\u2019re the same on every device. Confirm your profile and add your CAPID to bring your records over.</p>
+      <p><button class="btn primary" data-act="profileSetup">Confirm my profile</button></p></section>`; return; }
     $('#app').innerHTML = `<section class="card"><h2>Welcome</h2><p class="muted small" style="margin-top:6px">Track your senior member specialty track training, sign off each requirement, and print the official CAP checklist for your commander.</p>
       <p><button class="btn primary" data-act="profileSetup">Set up your member profile</button></p>
       <p class="muted tiny" style="margin:0">Already using it on another phone or computer? Set up your profile with the same CAPID and your record comes over.</p></section>`;
   }
+  let oldProfile = null;
   function profileSetup() {
     modalCtx = { kind: 'setupProfile' };
+    const o = oldProfile || {};
     openModal(`<h2>Member profile</h2><p class="muted small">This prints on the bottom of each checklist.</p>
-      <div class="grid g3"><label>Last name<input id="f_last" autocomplete="family-name"></label><label>First name<input id="f_first" autocomplete="given-name"></label><label>M.I.<input id="f_mi" maxlength="2"></label>
-      <label>CAP grade<select id="f_grade"><option value="">Grade…</option>${gradeOptions('')}</select></label><label>CAPID<input id="f_capid" inputmode="numeric"></label>
-      <label>Your initials<input id="f_ini" maxlength="5" autocapitalize="characters"></label></div>
-      ${charterFields('f', 'Unit charter no.', '')}
-      <h3>Specialty tracks you’re working on</h3>${trackChecks([])}
+      ${o.first ? '<p class="banner info">Your records from the earlier version of the app are on this device. Add your CAPID and they\u2019ll be saved to your record.</p>' : ''}
+      <div class="grid g3"><label>Last name<input id="f_last" autocomplete="family-name" value="${esc(o.last || '')}"></label><label>First name<input id="f_first" autocomplete="given-name" value="${esc(o.first || '')}"></label><label>M.I.<input id="f_mi" maxlength="2" value="${esc(o.mi || '')}"></label>
+      <label>CAP grade<select id="f_grade"><option value="">Grade\u2026</option>${gradeOptions(o.grade || '')}</select></label><label>CAPID<input id="f_capid" inputmode="numeric"></label>
+      <label>Your initials<input id="f_ini" maxlength="5" autocapitalize="characters" value="${esc(o.ini || '')}"></label></div>
+      ${charterFields('f', 'Unit charter no.', o.charter || '')}
+      <h3>Specialty tracks you\u2019re working on</h3>${trackChecks(o.tracks ? Object.keys(o.tracks) : (o.sel || []))}
       <p class="muted tiny" style="margin-top:6px">You can change these any time with <b>Choose tracks</b> on the home screen.</p>
       <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="doProfile">Save</button></div>`);
     charterChanged($('#f_sq'));
@@ -955,8 +960,10 @@
   async function migrateLegacy() {
     const L = legacy(); if (!L || localStorage.getItem('cap-st-migrated')) return;
     let n = 0, skipped = 0;
-    Object.values(L.members).forEach(old => {
-      const id = String(old.capid || '').replace(/\D/g, '');
+    const olds = Object.values(L.members), noId = olds.filter(o => !String(o.capid || '').replace(/\D/g, ''));
+    olds.forEach(old => {
+      let id = String(old.capid || '').replace(/\D/g, '');
+      if (!id && olds.length === noId.length && noId.length === 1) id = me().capid;   // an old profile saved without a CAPID belongs to this device's member
       if (!id || !(isAdmin() || id === me().capid)) { skipped++; return; }
       const cur = S.members[id];
       if (cur && Object.keys(cur.tracks || {}).length) return;      // the server copy already has training records
@@ -1076,7 +1083,7 @@
   // first run
   route();
   if (S.auth) pull();
-  else { const L = legacy(), old = L && Object.values(L.members).find(x => String(x.capid || '').replace(/\D/g, '')); if (old && !localStorage.getItem('cap-st-migrated')) connect(String(old.capid).replace(/\D/g, ''), old).then(() => { location.hash = '#/'; route(); }).catch(() => {}); }
+  else { const L = legacy(), old = L && Object.values(L.members).find(x => String(x.capid || '').replace(/\D/g, '')); if (old && !localStorage.getItem('cap-st-migrated')) connect(String(old.capid).replace(/\D/g, ''), old).then(() => { location.hash = '#/'; route(); }).catch(() => {}); else if (L && !localStorage.getItem('cap-st-migrated')) { oldProfile = Object.values(L.members)[0] || null; route(); } }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull(); });
   addEventListener('online', () => pull());
   setInterval(() => { if (document.visibilityState === 'visible' && $('#modal').hidden) pull(); }, 60000);
