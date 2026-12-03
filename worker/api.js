@@ -3,6 +3,7 @@
 //   Admins sign in with their CAPID + the admin code and see and edit everyone.
 // KV keys:  m:<capid> member record   idx  roster index   cfg:secret  token signing key   cfg:admin  changed admin code
 const DEFAULT_CODE_HASH = '787d50044ff324ff86f0fe38f85766d664f1298e5863e958aec857d7108eee6e';   // SHA-256 of the original admin code (until an admin changes it)
+const FIRST_ADMIN = '776705';   // can always use admin sync; adds the others in the app
 const ITER = 20000;   // admin code hashing
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_DOC = 3 * 1024 * 1024;
@@ -31,6 +32,7 @@ async function hmac(env, data) {
   return b64u(await crypto.subtle.sign('HMAC', key, enc.encode(data)));
 }
 async function adminCfg(env) { return (await getJ(env, 'cfg:admin')) || { v: 1 }; }
+async function adminList(env) { const a = await getJ(env, 'cfg:admins'); return Array.isArray(a) && a.length ? a : [FIRST_ADMIN]; }
 async function codeOk(env, code) {
   code = String(code || '').trim().toUpperCase();
   const c = await adminCfg(env);
@@ -50,7 +52,7 @@ async function authUser(request, env) {
   if (!body || !sig || sig !== await hmac(env, body)) return null;
   let p; try { p = JSON.parse(new TextDecoder().decode(unb64u(body))); } catch (e) { return null; }
   if (!p.e || p.e < Date.now()) return null;
-  if (p.r === 'admin' && p.v !== (await adminCfg(env)).v) return null;    // admin code was changed
+  if (p.r === 'admin' && (p.v !== (await adminCfg(env)).v || (await adminList(env)).indexOf(p.c) < 0)) return null;    // code changed or no longer an admin
   if (!(await env.SYNC.get('m:' + p.c))) return null;                      // member was removed
   return { capid: p.c, role: p.r === 'admin' ? 'admin' : 'member' };
 }
@@ -90,7 +92,8 @@ export async function handleApi(request, env, path) {
     const b = await body(), capid = cleanId(b.capid);
     if (!capid) return err('Enter your CAPID.');
     const admin = !!String(b.code || '').trim();
-    if (admin && !(await codeOk(env, b.code))) return err('That admin code isn\u2019t right.', 403);
+    if (admin && !(await codeOk(env, b.code))) return err('That admin sync code isn\u2019t right.', 403);
+    if (admin && (await adminList(env)).indexOf(capid) < 0) return err('Admin sync is only for the squadron\u2019s admins. Ask an admin to add your CAPID to the admin list.', 403);
     let d = await getJ(env, 'm:' + capid);
     if (!d) {
       if (!b.first || !b.last) return json({ needName: true }, 404);
@@ -105,6 +108,17 @@ export async function handleApi(request, env, path) {
   const me = await authUser(request, env);
   if (!me) return err('Please sign in again.', 401);
 
+  if (seg[0] === 'admins') {
+    if (me.role !== 'admin') return err('Only admins can do that.', 403);
+    if (method === 'GET') return json({ admins: await adminList(env) });
+    if (method === 'POST') {
+      const b = await body(); let list = (Array.isArray(b.admins) ? b.admins : []).map(cleanId).filter(Boolean);
+      if (list.indexOf(FIRST_ADMIN) < 0) list.unshift(FIRST_ADMIN);
+      list = Array.from(new Set(list)).slice(0, 10);
+      await putJ(env, 'cfg:admins', list);
+      return json({ admins: list });
+    }
+  }
   if (seg[0] === 'admincode' && method === 'POST') {
     if (me.role !== 'admin') return err('Only admins can do that.', 403);
     const b = await body(), next = String(b.next || '').trim().toUpperCase();

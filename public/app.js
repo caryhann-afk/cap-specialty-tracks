@@ -192,7 +192,7 @@
   // ---------- routing / render ----------
   function route() {
     const h = location.hash.replace(/^#\/?/, '').split('/');
-    if (!me()) return renderLogin();
+    if (!me()) return renderWelcome();
     $('#app').dataset.track = ''; $('#app').dataset.level = '';
     if (h[0] === 'm' && S.members[h[1]] && (isAdmin() || h[1] === me().capid)) S.cur = h[1];
     if (!M() || (!isAdmin() && S.cur !== me().capid)) S.cur = me().capid;
@@ -260,29 +260,60 @@
       <section class="card"><div class="card-head"><h2>Squadron roster</h2><button class="btn sm primary" data-act="addMember">+ Add member</button></div>
         <p class="muted small">Every member’s specialty track progress. Tap a member to see or add to their record.</p>
         <p class="muted tiny" id="syncStatus">${esc(syncMsg)}</p>
-        ${rows || '<p class="muted small">No members yet. Members appear here when they first sign in, or tap <b>+ Add member</b>.</p>'}</section>
+        ${rows || '<p class="muted small">No members yet. Members appear here once they set up their profile, or tap <b>+ Add member</b>.</p>'}</section>
       ${accountCard()}`;
+    if (admins) drawAdmins(); else loadAdmins();
   }
   function accountCard() {
     const u = me();
-    return `<section class="card"><div class="card-head"><h2>Your sign-in</h2>${isAdmin() ? '<span class="pill">Admin</span>' : ''}</div>
-      <p class="muted small" style="margin-bottom:4px">Signed in as <b>${esc(nameOf(u.capid))}</b> (CAPID ${esc(u.capid)}). Your records are saved to the squadron’s account, so they’re the same on your phone and computer.</p>
+    if (isAdmin()) return `<section class="card"><div class="card-head"><h2>Sync</h2><span class="pill ok">Admin sync on</span></div>
+      <p class="muted small" style="margin-bottom:4px">Everyone’s records are syncing to this device. Changes you make to any member go to their record.</p>
       <p class="muted tiny" id="syncStatus">${esc(syncMsg)}</p>
-      <div class="row-btns">${isAdmin() ? '<button class="btn" data-act="codeModal">Change admin code</button>' : ''}<button class="btn" data-act="export">Save a backup file</button>
-      <button class="btn danger" data-act="signOut">Sign out</button></div></section>`;
+      <h3>Who can use admin sync</h3><div class="list" id="adminList"><p class="muted small">Loading\u2026</p></div>
+      <div class="row-btns" style="margin-top:8px"><button class="btn sm" data-act="addAdmin">+ Add admin by CAPID</button></div>
+      <div class="row-btns" style="margin-top:14px"><button class="btn" data-act="codeModal">Change admin sync code</button><button class="btn" data-act="export">Save a backup file</button><button class="btn danger" data-act="adminOff">Turn off admin sync</button></div></section>`;
+    return `<section class="card"><div class="card-head"><h2>Sync</h2><span class="pill ok">On</span></div>
+      <p class="muted small" style="margin-bottom:4px">Your record syncs automatically. On another phone or computer, set up your profile with the same CAPID (${esc(u.capid)}) and it comes over.</p>
+      <p class="muted tiny" id="syncStatus">${esc(syncMsg)}</p>
+      <div class="row-btns"><button class="btn" data-act="export">Save a backup file</button><button class="btn" data-act="adminModal">Admin sync code</button></div></section>`;
   }
-  function renderLogin() {
-    $('#app').innerHTML = `<section class="card"><h2>Sign in</h2>
-      <p class="muted small" style="margin-top:6px">Track your senior member specialty track training, sign off each requirement, and print the official CAP checklist for your commander.</p>
-      <label>CAPID<input id="l_capid" inputmode="numeric" autocomplete="username"></label>
-      <div id="l_new" hidden><p class="small" style="margin:12px 0 6px"><b>First time here?</b> Enter your name to create your record.</p>
-        <div class="grid"><label>First name<input id="l_first" autocomplete="given-name"></label><label>Last name<input id="l_last" autocomplete="family-name"></label>
-        <label class="wide">CAP grade<select id="l_grade"><option value="">Grade…</option>${gradeOptions('')}</select></label></div></div>
-      <div id="l_admin" hidden><label style="margin-top:10px">Admin code<input id="l_code" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></label></div>
-      <div class="row-btns" style="margin-top:14px"><button class="btn primary" data-act="login">Sign in</button></div>
-      <p style="margin:12px 0 0"><button class="link-btn" style="padding:0" data-act="adminToggle">Squadron admin? Sign in with the admin code</button></p></section>`;
+  function renderWelcome() {
+    $('#app').innerHTML = `<section class="card"><h2>Welcome</h2><p class="muted small" style="margin-top:6px">Track your senior member specialty track training, sign off each requirement, and print the official CAP checklist for your commander.</p>
+      <p><button class="btn primary" data-act="profileSetup">Set up your member profile</button></p>
+      <p class="muted tiny" style="margin:0">Already using it on another phone or computer? Set up your profile with the same CAPID and your record comes over.</p></section>`;
   }
-
+  function profileSetup() {
+    modalCtx = { kind: 'setupProfile' };
+    openModal(`<h2>Member profile</h2><p class="muted small">This prints on the bottom of each checklist.</p>
+      <div class="grid g3"><label>Last name<input id="f_last" autocomplete="family-name"></label><label>First name<input id="f_first" autocomplete="given-name"></label><label>M.I.<input id="f_mi" maxlength="2"></label>
+      <label>CAP grade<select id="f_grade"><option value="">Grade…</option>${gradeOptions('')}</select></label><label>CAPID<input id="f_capid" inputmode="numeric"></label>
+      <label>Your initials<input id="f_ini" maxlength="5" autocapitalize="characters"></label></div>
+      ${charterFields('f', 'Unit charter no.', '')}
+      <h3>Specialty tracks you’re working on</h3>${trackChecks([])}
+      <p class="muted tiny" style="margin-top:6px">You can change these any time with <b>Choose tracks</b> on the home screen.</p>
+      <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="doProfile">Save</button></div>`);
+    charterChanged($('#f_sq'));
+  }
+  async function doProfile() {
+    const v = id => $('#' + id).value.trim(), capid = v('f_capid').replace(/\D/g, '');
+    if (!v('f_first') || !v('f_last') || !capid) { toast('Enter your first and last name and your CAPID.'); return; }
+    const local = { first: v('f_first'), last: v('f_last'), mi: v('f_mi').toUpperCase(), grade: v('f_grade'), ini: v('f_ini').toUpperCase(), charter: charterValue('f'), sel: readChecks() };
+    try { await connect(capid, local); closeModal(); location.hash = '#/'; route(); if (!S.help.hide) openHelp(); }
+    catch (e) { toast(e.offline ? 'No connection — connect to the internet the first time you set up.' : e.message); }
+  }
+  // Link this device to a member record (creates it the first time; brings it over from another device after that)
+  async function connect(capid, local) {
+    const j = await api('POST', 'login', { capid, first: local.first, last: local.last, grade: local.grade });
+    S.auth = { token: j.token, user: j.user }; S.cur = capid; persist();
+    await pull();
+    const m = S.members[capid];
+    if (m) {
+      ['first', 'last', 'mi', 'grade', 'ini', 'charter'].forEach(k => { if (local[k] && !m[k]) m[k] = local[k]; });
+      if (local.sel) m.sel = Array.from(new Set(chosen(m).concat(local.sel)));
+      save(m);
+    }
+    await migrateLegacy();
+  }
   function renderTrack(T, lvId) {
     const m = M(), isNew = !m.tracks[T.id], ts = TS(m, T.id); if (isNew) save();
     const tab = lvId === 'reading' && T.pubs ? 'reading' : (T.levels.find(l => l.id === lvId) || workingLevel(T, ts)).id;
@@ -594,7 +625,7 @@
 
   // ---------- help ----------
   const HELP = [
-    ['Your profile', 'Your name, grade, CAPID and unit charter number print on the bottom of each official checklist. Tap <b>Edit</b> on the home screen to change them. You sign in with your CAPID. Squadron admins also enter the admin code, which shows everyone’s progress on the roster and lets them add to any record.'],
+    ['Your profile', 'Your name, grade, CAPID and unit charter number print on the bottom of each official checklist. Tap <b>Edit</b> on the home screen to change them. Your record syncs automatically, so it’s the same on your phone and computer. The squadron’s admins (up to the people the owner adds) enter the admin sync code to see everyone’s progress and add to any record.'],
     ['PD levels and qualifications', 'On the home screen, enter the dates you completed each Professional Development level and add the ES / aircrew qualifications you hold (with the date earned from Ops Quals). Requirements like “Complete Level I” or “hold a qualification for 18 months” check themselves from these.'],
     ['Start a track', 'Tap a specialty track. In <b>Track setup</b>, enter the date you started it, your OJT supervisor, and (later) each rating date your commander awards in eServices. Under <b>Time in position</b>, add each job you’ve held in that specialty (or as an assistant) — service-time requirements are counted from these.'],
     ['Sign off requirements', 'Tap any requirement to enter the date, initials (yours or your OJT supervisor’s) and notes. A green check means done. An amber clock means a time requirement is counting down — it shows the date it will be met.'],
@@ -755,7 +786,7 @@
     try { r = await fetch('api/' + path, { method, cache: 'no-store', headers: Object.assign({ 'content-type': 'application/json' }, S.auth ? { authorization: 'Bearer ' + S.auth.token } : {}), body: body ? JSON.stringify(body) : undefined }); }
     catch (e) { const x = new Error('No connection'); x.offline = true; throw x; }
     const j = await r.json().catch(() => ({}));
-    if (r.status === 401 && S.auth && path !== 'login') { signOut(true); }
+    if (r.status === 401 && S.auth && path !== 'login') { setTimeout(reauth, 0); }
     if (!r.ok) { const x = new Error(j.error || 'Server error ' + r.status); x.status = r.status; throw x; }
     return j;
   }
@@ -797,43 +828,66 @@
       persist(); setSyncMsg('Up to date'); refresh();
     } catch (e) { if (e.offline) setSyncMsg('Offline — showing the copy saved on this device.'); else if (e.status !== 401) setSyncMsg('Couldn’t load: ' + e.message); }
   }
-  async function afterSignIn(j) {
-    S.auth = { token: j.token, user: j.user }; S.cur = j.user.capid; persist();
-    await pull(); await migrateLegacy();
-    location.hash = '#/'; route();
-    if (!S.help.hide) openHelp();
+
+  let admins = null;
+  async function loadAdmins() {
+    try { admins = (await api('GET', 'admins')).admins; } catch (e) { return; }
+    drawAdmins();
   }
-  async function doLogin() {
-    const capid = $('#l_capid').value.replace(/\D/g, ''), code = $('#l_code').value.trim();
-    if (!capid) { toast('Enter your CAPID.'); return; }
-    const body = { capid, code };
-    if (!$('#l_new').hidden) { body.first = $('#l_first').value.trim(); body.last = $('#l_last').value.trim(); body.grade = $('#l_grade').value; if (!body.first || !body.last) { toast('Enter your first and last name.'); return; } }
-    try { await afterSignIn(await api('POST', 'login', body)); }
-    catch (e) {
-      if (e.status === 404) { $('#l_new').hidden = false; $('#l_first').focus(); toast('That CAPID isn’t on the roster yet — enter your name to create your record.'); return; }
-      toast(e.offline ? 'No connection — try again when you’re online.' : e.message);
-    }
+  function drawAdmins() {
+    const el = $('#adminList'); if (!el || !admins) return;
+    el.innerHTML = admins.map(c => `<div class="list-row"><div class="grow"><b>${esc(nameOf(c))}</b> <span class="muted tiny">CAPID ${esc(c)}</span></div>
+      ${c === '776705' ? '<span class="muted tiny">Owner</span>' : `<button class="link-btn" style="color:var(--warn)" data-act="delAdmin" data-id="${c}">Remove</button>`}</div>`).join('');
   }
-  function signOut(expired) {
-    S = { v: 2, auth: null, cur: null, members: {}, shadow: {}, pending: {}, roster: {}, help: S.help || {} }; persist();
-    location.hash = '#/'; closeModal(); route(); if (expired) toast('Please sign in again.');
+  async function saveAdmins(list, removed) {
+    try { const j = await api('POST', 'admins', { admins: list, removed }); admins = j.admins; if (j.token) { S.auth.token = j.token; persist(); } drawAdmins(); }
+    catch (e) { toast(e.offline ? 'No connection.' : e.message); }
+  }
+  function adminModal() {
+    modalCtx = { kind: 'admin' };
+    openModal(`<h2>Admin sync code</h2><p class="muted small">Enter the admin sync code to bring every member’s record onto this device. You can see everyone’s progress and add to any record.</p>
+      <label>Admin sync code<input id="x_code" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></label>
+      <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="doAdmin">Sync everyone</button></div>`);
+    setTimeout(() => $('#x_code') && $('#x_code').focus(), 50);
+  }
+  async function doAdmin() {
+    try {
+      const j = await api('POST', 'login', { capid: me().capid, code: $('#x_code').value.trim() });
+      S.auth = { token: j.token, user: j.user }; persist(); closeModal(); await pull(); location.hash = '#/'; route(); toast('Admin sync is on — everyone’s records are here.');
+    } catch (e) { toast(e.offline ? 'No connection.' : e.message); }
+  }
+  async function adminOff(quiet) {
+    const capid = me().capid;
+    try {
+      const j = await api('POST', 'login', { capid });
+      S.auth = { token: j.token, user: j.user }; S.cur = capid;
+      Object.keys(S.members).forEach(id => { if (id !== capid && !(S.pending[id] || []).length) { delete S.members[id]; delete S.shadow[id]; } });
+      S.roster = {}; persist(); location.hash = '#/'; route(); if (!quiet) toast('Admin sync turned off on this device.');
+    } catch (e) { toast(e.offline ? 'No connection.' : e.message); }
+  }
+  // Signed-out token (e.g. admin code changed): reconnect as the member on this device
+  async function reauth() {
+    const capid = me() && me().capid; if (!capid) return;
+    const wasAdmin = isAdmin();
+    try { const j = await api('POST', 'login', { capid }); S.auth = { token: j.token, user: j.user }; persist(); if (wasAdmin) { await adminOff(true); toast('The admin sync code was changed — enter the new code to see everyone again.'); } }
+    catch (e) { /* stay on the saved copy */ }
   }
   function codeModal() {
     modalCtx = { kind: 'code' };
-    openModal(`<h2>Change the admin code</h2><p class="muted small">The admin code is what lets you and the other admins see the whole roster. Changing it signs every admin out; they sign back in with the new code.</p>
-      <label>New admin code (8+ letters or numbers)<input id="c_new" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
-      <label style="margin-top:10px">New admin code again<input id="c_new2" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+    openModal(`<h2>Change the admin sync code</h2><p class="muted small">This is the code you and Nate use to sync everyone\u2019s records. Changing it turns off admin sync on every device until the new code is entered.</p>
+      <label>New admin sync code (8+ letters or numbers)<input id="c_new" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+      <label style="margin-top:10px">New admin sync code again<input id="c_new2" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
       <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="doCode">Change code</button></div>`);
   }
   async function doCode() {
     const a = $('#c_new').value.trim().toUpperCase(), b = $('#c_new2').value.trim().toUpperCase();
     if (a !== b) { toast('The two codes don’t match.'); return; }
-    try { const j = await api('POST', 'admincode', { next: a }); S.auth.token = j.token; persist(); closeModal(); toast('Admin code changed. Give the new code to the other admins.'); }
+    try { const j = await api('POST', 'admincode', { next: a }); S.auth.token = j.token; persist(); closeModal(); toast('Admin sync code changed. Give the new code to Nate.'); }
     catch (e) { toast(e.offline ? 'No connection.' : e.message); }
   }
   function addMemberModal() {
     modalCtx = { kind: 'add' };
-    openModal(`<h2>Add a member</h2><p class="muted small">Puts them on the roster. They sign in with just their CAPID.</p>
+    openModal(`<h2>Add a member</h2><p class="muted small">Puts them on the roster. When they set up the app with this CAPID, their record comes over.</p>
       <div class="grid g3"><label>Last name<input id="a_last"></label><label>First name<input id="a_first"></label><label>M.I.<input id="a_mi" maxlength="2"></label>
       <label>CAP grade<select id="a_grade"><option value="">Grade…</option>${gradeOptions('')}</select></label><label>CAPID<input id="a_capid" inputmode="numeric"></label></div>
       <h3>Specialty tracks they’re working on</h3>${trackChecks([])}
@@ -846,7 +900,7 @@
       adopt(j.member); const m = S.members[j.member.capid];
       if (v('a_mi')) m.mi = v('a_mi').toUpperCase(); m.sel = sel; m.charter = m.charter || (S.members[me().capid] || {}).charter || '';
       save(m); S.roster[m.capid] = { first: m.first, last: m.last, grade: m.grade };
-      closeModal(); refresh(); toast(shortName(m) + ' added. They sign in with CAPID ' + m.capid + '.');
+      closeModal(); refresh(); toast(shortName(m) + ' added. When they set up the app with CAPID ' + m.capid + ', this record comes over.');
     } catch (e) { toast(e.offline ? 'No connection.' : e.message); }
   }
   async function removeMember(m) {
@@ -892,11 +946,15 @@
       case 'doAdd': await doAdd(); break;
       case 'editMember': memberModal(); break;
       case 'saveMember': await saveMember(); break;
-      case 'login': await doLogin(); break;
-      case 'adminToggle': $('#l_admin').hidden = !$('#l_admin').hidden; if (!$('#l_admin').hidden) $('#l_code').focus(); break;
+      case 'profileSetup': profileSetup(); break;
+      case 'doProfile': await doProfile(); break;
+      case 'adminModal': adminModal(); break;
+      case 'addAdmin': { const c = (prompt('CAPID of the person who should be able to use admin sync (for example Nate or the Education Officer):') || '').replace(/\D/g, ''); if (c) await saveAdmins((admins || []).concat(c)); break; }
+      case 'delAdmin': if (confirm('Remove ' + nameOf(t.dataset.id) + ' from admin sync? Their device goes back to showing only their own record.')) await saveAdmins((admins || []).filter(x => x !== t.dataset.id), true); break;
+      case 'doAdmin': await doAdmin(); break;
+      case 'adminOff': if (confirm('Turn off admin sync on this device? Other members\u2019 records will be removed from this device (they stay on the server).')) await adminOff(); break;
       case 'codeModal': codeModal(); break;
       case 'doCode': await doCode(); break;
-      case 'signOut': if (!Object.keys(S.pending).length || confirm('Some changes haven\u2019t been sent yet. Sign out anyway and lose them?')) signOut(); break;
       case 'delTrack': {
         const m = M(), tid = $('#app').dataset.track, T = TRACKS[tid];
         if (!confirm('Remove the ' + T.title + ' track' + (m.capid === me().capid ? '' : ' from ' + shortName(m)) + '? Everything logged in it will be deleted.')) return;
@@ -951,7 +1009,7 @@
   });
   document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.ch) charterChanged(e.target); });
   $('#helpBtn').addEventListener('click', openHelp);
-  addEventListener('keydown', e => { if (e.key === 'Enter' && /^l_/.test(e.target.id)) doLogin(); });
+  addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'x_code') doAdmin(); });
   addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden && !(modalCtx && modalCtx.sticky)) closeModal(); });
 
   let tt;
@@ -969,6 +1027,7 @@
   // first run
   route();
   if (S.auth) pull();
+  else { const L = legacy(), old = L && Object.values(L.members).find(x => String(x.capid || '').replace(/\D/g, '')); if (old && !localStorage.getItem('cap-st-migrated')) connect(String(old.capid).replace(/\D/g, ''), old).then(() => { location.hash = '#/'; route(); }).catch(() => {}); }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull(); });
   addEventListener('online', () => pull());
   setInterval(() => { if (document.visibilityState === 'visible' && $('#modal').hidden) pull(); }, 60000);
