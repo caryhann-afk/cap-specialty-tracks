@@ -143,7 +143,7 @@ export async function handleApi(request, env, path) {
       const b = await body(); if (!Array.isArray(b.ops)) return err('Bad data.');
       let d = (await getJ(env, 'm:' + capid)) || newDoc(capid, {});
       try { d = applyOps(d, b.ops); } catch (e) { return err('Bad data.'); }
-      d.id = capid; d.capid = capid; d.updatedAt = Date.now(); d.updatedBy = me.capid;
+      d.id = capid; d.capid = capid; d.updatedAt = Date.now(); d.updatedBy = me.capid; d.rev = (d.rev || 0) + 1;
       const s = JSON.stringify(d); if (s.length > MAX_DOC) return err('This record is too large to save.', 413);
       await env.SYNC.put('m:' + capid, s);
       if (me.role === 'admin' || me.capid === capid) {

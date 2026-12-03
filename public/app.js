@@ -187,6 +187,20 @@
   // Tracks in pamphlet order; the member's chosen tracks (old profiles: any track they've started, else Operations)
   const TRACK_LIST = Object.values(TRACKS).sort((a, b) => { const k = t => t.pub.replace(/[^\d-]/g, '').split('-').map(Number); const x = k(a), y = k(b); return (x[0] - y[0]) || ((x[1] || 0) - (y[1] || 0)) || a.title.localeCompare(b.title); });
   function chosen(m) { if (!Array.isArray(m.sel)) m.sel = Object.keys(m.tracks || {}).filter(id => TRACKS[id]); return m.sel.filter(id => TRACKS[id]); }
+  // Training time: since the track start date, and on the current level since the previous rating was awarded
+  function trainingTime(T, ts) {
+    if (!ts || !ts.enrolled) return null;
+    const now = today(), lv = workingLevel(T, ts), i = T.levels.indexOf(lv), prev = i > 0 ? T.levels[i - 1] : null;
+    const allDone = T.levels.every(l => ts.awards[l.id]);
+    const end = allDone ? ts.awards[T.levels[T.levels.length - 1].id] : now;
+    const levelStart = prev && ts.awards[prev.id] ? ts.awards[prev.id] : ts.enrolled;
+    return { total: Math.max(0, daysBetween(ts.enrolled, end)), level: lv, levelDays: allDone ? 0 : Math.max(0, daysBetween(levelStart, now)), levelStart, allDone };
+  }
+  function trainingLine(T, ts) {
+    const t = trainingTime(T, ts);
+    if (!t) return 'Training time: add the date you started this track';
+    return t.allDone ? 'Trained ' + ymText(t.total) + ' (all levels awarded)' : 'Training ' + ymText(t.total) + ' \u00b7 ' + esc(t.level.name) + ' level ' + ymText(t.levelDays);
+  }
   function workingLevel(T, ts) { return T.levels.find(l => !ts.awards[l.id]) || T.levels[T.levels.length - 1]; }
 
   // ---------- routing / render ----------
@@ -221,6 +235,7 @@
       const allDone = T.levels.every(l => ts.awards[l.id]);
       return `<a class="track-card" href="#/t/${T.id}"><span class="badge">${esc(T.code)}</span><span class="track-text"><b>${esc(T.title)}</b>
         <span class="muted small">${allDone ? 'Master rating awarded' : 'Working on ' + esc(lv.name) + ' — ' + p.d + ' of ' + p.n + ' requirements'}</span>
+        <span class="muted tiny">${trainingLine(T, ts)}</span>
         ${allDone ? '' : `<span class="bar${p.pct === 100 ? ' done' : ''}"><span style="width:${p.pct}%"></span></span>`}${awarded ? '<span>' + awarded + '</span>' : ''}</span><span class="chev">›</span></a>`;
     }).join('');
     app.innerHTML = `
@@ -245,7 +260,8 @@
       if (!ts) return `<span class="pill">${esc(T.code)} · not started</span>`;
       if (T.levels.every(l => ts.awards[l.id])) return `<span class="pill ok">${esc(T.code)} · ${esc(T.levels[T.levels.length - 1].name)} ✓</span>`;
       const lv = workingLevel(T, ts), p = levelProgress(T, m, ts, lv);
-      return `<span class="pill${p.pct === 100 ? ' ok' : ''}">${esc(T.code)} · ${esc(lv.name)} ${p.pct}%</span>`;
+      const tt = trainingTime(T, ts);
+      return `<span class="pill${p.pct === 100 ? ' ok' : ''}">${esc(T.code)} \u00b7 ${esc(lv.name)} ${p.pct}%${tt ? ' \u00b7 ' + ymText(tt.total) : ''}</span>`;
     }).join(' ') || '<span class="muted tiny">No tracks chosen</span>';
   }
   function renderRoster() {
@@ -315,7 +331,9 @@
     await migrateLegacy();
   }
   function renderTrack(T, lvId) {
-    const m = M(), isNew = !m.tracks[T.id], ts = TS(m, T.id); if (isNew) save();
+    const m = M();
+    if (!m.tracks[T.id] && chosen(m).indexOf(T.id) < 0) { location.hash = isAdmin() ? '#/m/' + m.capid : '#/'; return; }   // not one of this member's tracks
+    const isNew = !m.tracks[T.id], ts = TS(m, T.id); if (isNew) save();
     const tab = lvId === 'reading' && T.pubs ? 'reading' : (T.levels.find(l => l.id === lvId) || workingLevel(T, ts)).id;
     const tabs = T.levels.map(l => {
       const p = levelProgress(T, m, ts, l), aw = ts.awards[l.id];
@@ -328,6 +346,9 @@
     $('#app').innerHTML = `
       <a class="back" href="#/">‹ Home</a>
       <section class="card"><div class="card-head"><div><div class="muted tiny">${esc(T.pub)} · ${esc(T.rev)}</div><h2>${esc(T.title)} Specialty Track</h2></div></div>
+        ${(() => { const t = trainingTime(T, ts); return t
+          ? `<div class="banner info" style="margin-bottom:6px"><b>Time in training: ${ymText(t.total)}</b> since you started on ${esc(fmt(ts.enrolled))}${t.allDone ? '' : `<br>On the ${esc(t.level.name)} level for ${ymText(t.levelDays)} (since ${esc(fmt(t.levelStart))})`}</div>`
+          : `<div class="banner wait" style="margin-bottom:6px"><b>Time in training:</b> enter the date you started this track in Track setup below.</div>`; })()}
         <details id="setup" ${(setupOpen == null ? !ts.enrolled : setupOpen) ? 'open' : ''}><summary style="min-height:44px;display:flex;align-items:center;font-weight:700;cursor:pointer">Track setup</summary>
         ${T.prereq ? `<p class="muted small">${esc(T.prereq)}</p>` : ''}
         <div class="grid g4">
@@ -336,14 +357,15 @@
           <label>OJT supervisor<input data-ts="ojtName" value="${esc(ts.ojtName)}" placeholder="Grade and name"></label>
           <label>Their initials<input data-ts="ojtIni" value="${esc(ts.ojtIni)}" maxlength="5" autocapitalize="characters"></label>
         </div>
-        <p class="muted tiny" style="margin:8px 0 0">Enter a rating date only after your commander has awarded it in eServices.</p></details>
+        <p class="muted tiny" style="margin:8px 0 0">Enter a rating date only after your commander has awarded it in eServices.</p>
+        <div class="row-btns" style="margin-top:12px"><button class="btn danger" data-act="delTrack">Remove this track${m.capid === me().capid ? '' : ' from ' + esc(shortName(m))}</button></div></details>
       </section>
       <section class="card"><div class="card-head"><h2>Time in position</h2><button class="btn sm" data-act="addDuty">+ Add</button></div>
         ${(() => { const t = timeInPosition(ts); return `<p class="small" style="margin-bottom:8px"><b>${ymText(t.days)}</b> total as ${esc(T.title)} or assistant${t.cur ? ` \u00b7 current job since ${esc(fmt(t.cur.start))} (${ymText(daysBetween(t.cur.start, today()))})` : ''}</p>`; })()}
         <div class="list">${dutyRows}</div></section>
       <nav class="tabs" style="grid-template-columns:repeat(${T.levels.length + (T.pubs ? 1 : 0)},1fr)">${tabs}</nav>
       <div id="levelPane">${tab === 'reading' ? readingPane(T, ts) : levelPane(T, m, ts, T.levels.find(l => l.id === tab))}</div>
-      <p style="text-align:center;margin:18px 0 6px"><button class="link-btn" style="color:var(--warn)" data-act="delTrack">Remove this specialty track${m.capid === me().capid ? '' : ' from ' + esc(shortName(m))}</button></p>`;
+      <p style="text-align:center;margin:18px 0 6px"><button class="btn danger" data-act="delTrack">Remove this track</button></p>`;
     $('#app').dataset.track = T.id; $('#app').dataset.level = tab;
   }
   let setupOpen = null;
@@ -405,6 +427,16 @@
       <h3>Other resources</h3>${T.links.map(l => `<p><a href="${esc(l[1])}" target="_blank" rel="noopener">${esc(l[0])}</a></p>`).join('')}</section>`;
   }
 
+  // In-app confirmation (phone pop-ups can be blocked in installed apps)
+  function ask(title, text, yesLabel, onYes) {
+    modalCtx = { kind: 'ask', onYes };
+    openModal(`<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" style="background:var(--warn);border-color:var(--warn)" data-act="askYes">${esc(yesLabel)}</button></div>`);
+  }
+  function removeTrack(m, tid) {
+    const T = TRACKS[tid];
+    delete m.tracks[tid]; m.sel = chosen(m).filter(x => x !== tid); save(m);
+    pendingRender = false; location.hash = isAdmin() ? '#/m/' + m.capid : '#/'; closeModal(); route(); toast(T.title + ' removed.');
+  }
   // ---------- modals ----------
   function openModal(html) { $('#sheet').innerHTML = html; $('#modal').hidden = false; $('#sheet').scrollTop = 0; }
   function closeModal() { $('#modal').hidden = true; $('#sheet').innerHTML = ''; modalCtx = null; if (pendingRender) { pendingRender = false; rerender(); } }
@@ -791,7 +823,8 @@
     return j;
   }
   function adopt(doc) {   // take the server's copy, then re-apply anything not yet sent
-    const id = doc.capid, mine = S.pending[id] || [];
+    const id = doc.capid, mine = S.pending[id] || [], cur = S.members[id];
+    if (cur && (cur.rev || 0) > (doc.rev || 0)) return;   // an older copy arrived after a newer one — keep the newer
     S.members[id] = mine.length ? applyOps(doc, mine) : doc;
     S.shadow[id] = JSON.stringify(S.members[id]);
   }
@@ -957,11 +990,17 @@
       case 'doCode': await doCode(); break;
       case 'delTrack': {
         const m = M(), tid = $('#app').dataset.track, T = TRACKS[tid];
-        if (!confirm('Remove the ' + T.title + ' track' + (m.capid === me().capid ? '' : ' from ' + shortName(m)) + '? Everything logged in it will be deleted.')) return;
-        delete m.tracks[tid]; m.sel = chosen(m).filter(x => x !== tid); save(m); location.hash = isAdmin() ? '#/m/' + m.capid : '#/'; toast(T.title + ' removed.'); break;
+        ask('Remove ' + T.title + '?', 'This removes the ' + T.title + ' track' + (m.capid === me().capid ? '' : ' from ' + shortName(m)) + ' and deletes everything logged in it. It can\u2019t be undone.', 'Remove track', () => removeTrack(m, tid)); break;
       }
+      case 'askYes': { const f = modalCtx.onYes; f(); break; }
       case 'pickTracks': pickModal(); break;
-      case 'savePick': { M().sel = readChecks(); save(); closeModal(); rerender(); break; }
+      case 'savePick': {
+        const m = M(), sel = readChecks(), dropped = chosen(m).filter(id => sel.indexOf(id) < 0 && m.tracks[id]);
+        m.sel = sel; save(m);
+        if (dropped.length) ask('Delete what was logged?', 'You unchecked ' + dropped.map(id => TRACKS[id].title).join(', ') + '. Delete everything logged in ' + (dropped.length > 1 ? 'those tracks' : 'it') + ' too? (Choose Cancel to keep it hidden but saved.)', 'Delete', () => { dropped.forEach(id => delete m.tracks[id]); save(m); closeModal(); rerender(); toast('Deleted.'); });
+        else { closeModal(); rerender(); }
+        break;
+      }
       case 'delMember': await removeMember(modalCtx.m); break;
       case 'addQual': qualModal(); break;
       case 'editQual': qualModal(t.dataset.id); break;
