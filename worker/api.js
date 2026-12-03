@@ -1,8 +1,9 @@
-// Specialty Tracks API — accounts, roles and member records stored in Workers KV (binding SYNC).
-//   Admins see and edit every member; members see and edit only their own record.
-// KV keys:  u:<capid> account   m:<capid> member record   idx  roster index   cfg:secret  token signing key
-const SETUP_HASH = '787d50044ff324ff86f0fe38f85766d664f1298e5863e958aec857d7108eee6e';   // SHA-256 of the one-time setup code (lets the first admin create an account)
-const ITER = 20000;
+// Specialty Tracks API — member records stored in Workers KV (binding SYNC).
+//   Members sign in with their CAPID and see only their own record.
+//   Admins sign in with their CAPID + the admin code and see and edit everyone.
+// KV keys:  m:<capid> member record   idx  roster index   cfg:secret  token signing key   cfg:admin  changed admin code
+const DEFAULT_CODE_HASH = '787d50044ff324ff86f0fe38f85766d664f1298e5863e958aec857d7108eee6e';   // SHA-256 of the original admin code (until an admin changes it)
+const ITER = 20000;   // admin code hashing
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_DOC = 3 * 1024 * 1024;
 
@@ -29,8 +30,17 @@ async function hmac(env, data) {
   const key = await crypto.subtle.importKey('raw', enc.encode(await secret(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return b64u(await crypto.subtle.sign('HMAC', key, enc.encode(data)));
 }
-async function makeToken(env, u) {
-  const body = b64u(enc.encode(JSON.stringify({ c: u.capid, v: u.ver || 1, e: Date.now() + 120 * 864e5 })));
+async function adminCfg(env) { return (await getJ(env, 'cfg:admin')) || { v: 1 }; }
+async function codeOk(env, code) {
+  code = String(code || '').trim().toUpperCase();
+  const c = await adminCfg(env);
+  if (c.hash) return (await pwHash(code, c.salt)).hash === c.hash;
+  return hex(await crypto.subtle.digest('SHA-256', enc.encode(code))) === DEFAULT_CODE_HASH;
+}
+async function makeToken(env, capid, role) {
+  const p = { c: capid, r: role, e: Date.now() + 120 * 864e5 };
+  if (role === 'admin') p.v = (await adminCfg(env)).v;
+  const body = b64u(enc.encode(JSON.stringify(p)));
   return body + '.' + await hmac(env, body);
 }
 async function authUser(request, env) {
@@ -40,13 +50,13 @@ async function authUser(request, env) {
   if (!body || !sig || sig !== await hmac(env, body)) return null;
   let p; try { p = JSON.parse(new TextDecoder().decode(unb64u(body))); } catch (e) { return null; }
   if (!p.e || p.e < Date.now()) return null;
-  const u = await getJ(env, 'u:' + p.c);
-  if (!u || (u.ver || 1) !== p.v || u.disabled) return null;
-  return u;
+  if (p.r === 'admin' && p.v !== (await adminCfg(env)).v) return null;    // admin code was changed
+  if (!(await env.SYNC.get('m:' + p.c))) return null;                      // member was removed
+  return { capid: p.c, role: p.r === 'admin' ? 'admin' : 'member' };
 }
 const getJ = async (env, k) => { const v = await env.SYNC.get(k); return v ? JSON.parse(v) : null; };
 const putJ = (env, k, v) => env.SYNC.put(k, JSON.stringify(v));
-const pubUser = u => ({ capid: u.capid, first: u.first || '', last: u.last || '', grade: u.grade || '', role: u.role });
+const pubUser = (d, role) => ({ capid: d.capid, first: d.first || '', last: d.last || '', grade: d.grade || '', role });
 
 async function indexSet(env, capid, entry) {
   const idx = (await getJ(env, 'idx')) || {};
@@ -75,40 +85,33 @@ export async function handleApi(request, env, path) {
   const body = async () => { try { return await request.json(); } catch (e) { return {}; } };
   const seg = path.split('/').filter(Boolean);   // e.g. ['members','776705']
 
-  // ---- one-time setup: create (or reset) an admin account with the setup code
-  if (seg[0] === 'setup' && method === 'POST') {
-    const b = await body();
-    if (hex(await crypto.subtle.digest('SHA-256', enc.encode(String(b.code || '').trim().toUpperCase()))) !== SETUP_HASH) return err('That setup code isn’t right.', 403);
-    const capid = cleanId(b.capid);
-    if (!capid || String(b.password || '').length < 8 || !b.first || !b.last) return err('Enter your CAPID, first and last name, and a password of at least 8 characters.');
-    const old = await getJ(env, 'u:' + capid);
-    const u = Object.assign({}, old, { capid, first: b.first.trim(), last: b.last.trim(), grade: b.grade || (old && old.grade) || '', role: 'admin', ver: ((old && old.ver) || 0) + 1 }, await pwHash(String(b.password)));
-    await putJ(env, 'u:' + capid, u);
-    if (!(await env.SYNC.get('m:' + capid))) await putJ(env, 'm:' + capid, newDoc(capid, u));
-    await indexSet(env, capid, { first: u.first, last: u.last, grade: u.grade, role: 'admin', login: true });
-    return json({ token: await makeToken(env, u), user: pubUser(u) });
-  }
-  // ---- sign in
+  // ---- sign in: CAPID only for members; CAPID + admin code for admins. Unknown CAPID: give first/last name to create the record.
   if (seg[0] === 'login' && method === 'POST') {
     const b = await body(), capid = cleanId(b.capid);
-    const u = capid && await getJ(env, 'u:' + capid);
-    if (!u || u.disabled) return err('CAPID or password is wrong.', 401);
-    const h = await pwHash(String(b.password || ''), u.salt);
-    if (h.hash !== u.hash) return err('CAPID or password is wrong.', 401);
-    return json({ token: await makeToken(env, u), user: pubUser(u), mustChange: !!u.temp });
+    if (!capid) return err('Enter your CAPID.');
+    const admin = !!String(b.code || '').trim();
+    if (admin && !(await codeOk(env, b.code))) return err('That admin code isn\u2019t right.', 403);
+    let d = await getJ(env, 'm:' + capid);
+    if (!d) {
+      if (!b.first || !b.last) return json({ needName: true }, 404);
+      d = newDoc(capid, { first: String(b.first).trim(), last: String(b.last).trim(), grade: b.grade || '' });
+      await putJ(env, 'm:' + capid, d);
+      await indexSet(env, capid, { first: d.first, last: d.last, grade: d.grade });
+    }
+    const role = admin ? 'admin' : 'member';
+    return json({ token: await makeToken(env, capid, role), user: pubUser(d, role) });
   }
 
   const me = await authUser(request, env);
   if (!me) return err('Please sign in again.', 401);
 
-  if (seg[0] === 'me' && method === 'GET') return json({ user: pubUser(me), mustChange: !!me.temp });
-  if (seg[0] === 'password' && method === 'POST') {
-    const b = await body();
-    if (String(b.next || '').length < 8) return err('The new password needs at least 8 characters.');
-    if ((await pwHash(String(b.current || ''), me.salt)).hash !== me.hash) return err('Your current password isn’t right.', 403);
-    const u = Object.assign({}, me, await pwHash(String(b.next)), { ver: (me.ver || 1) + 1, temp: false });
-    await putJ(env, 'u:' + me.capid, u);
-    return json({ token: await makeToken(env, u), user: pubUser(u) });
+  if (seg[0] === 'admincode' && method === 'POST') {
+    if (me.role !== 'admin') return err('Only admins can do that.', 403);
+    const b = await body(), next = String(b.next || '').trim().toUpperCase();
+    if (next.length < 8) return err('The admin code needs at least 8 characters.');
+    const c = await adminCfg(env), h = await pwHash(next);
+    await putJ(env, 'cfg:admin', { v: (c.v || 1) + 1, salt: h.salt, hash: h.hash });
+    return json({ token: await makeToken(env, me.capid, 'admin') });
   }
 
   // ---- member records
@@ -137,29 +140,23 @@ export async function handleApi(request, env, path) {
     }
   }
 
-  // ---- accounts (admins only)
+  // ---- adding / removing members (admins only)
   if (seg[0] === 'users') {
     if (me.role !== 'admin') return err('Only admins can do that.', 403);
-    if (method === 'GET') return json({ roster: (await getJ(env, 'idx')) || {} });
     if (method === 'POST') {
       const b = await body(), capid = cleanId(b.capid);
-      if (!capid || !b.first || !b.last) return err('Enter the member’s CAPID and first and last name.');
-      const old = await getJ(env, 'u:' + capid);
-      const u = Object.assign({}, old, { capid, first: b.first.trim(), last: b.last.trim(), grade: b.grade || (old && old.grade) || '', role: b.role === 'admin' ? 'admin' : 'member', disabled: false });
-      if (b.password) {
-        if (String(b.password).length < 8) return err('The temporary password needs at least 8 characters.');
-        Object.assign(u, await pwHash(String(b.password)), { ver: ((old && old.ver) || 0) + 1, temp: true });
-      } else if (!old) return err('Set a temporary password for the new account.');
-      await putJ(env, 'u:' + capid, u);
+      if (!capid || !b.first || !b.last) return err('Enter the member\u2019s CAPID and first and last name.');
       let d = await getJ(env, 'm:' + capid);
-      if (!d) { d = newDoc(capid, u); await putJ(env, 'm:' + capid, d); }
-      await indexSet(env, capid, { first: u.first, last: u.last, grade: u.grade, role: u.role, login: true });
-      return json({ user: pubUser(u), member: d });
+      if (d) return err('That CAPID is already on the roster.', 409);
+      d = newDoc(capid, { first: String(b.first).trim(), last: String(b.last).trim(), grade: b.grade || '' });
+      await putJ(env, 'm:' + capid, d);
+      await indexSet(env, capid, { first: d.first, last: d.last, grade: d.grade });
+      return json({ member: d });
     }
     const capid = cleanId(seg[1]);
     if (method === 'DELETE' && capid) {
-      if (capid === me.capid) return err('You can’t remove your own account.');
-      await env.SYNC.delete('u:' + capid); await env.SYNC.delete('m:' + capid); await indexSet(env, capid, null);
+      if (capid === me.capid) return err('You can\u2019t remove your own record.');
+      await env.SYNC.delete('m:' + capid); await indexSet(env, capid, null);
       return json({ ok: true });
     }
   }

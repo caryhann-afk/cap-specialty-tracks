@@ -251,9 +251,8 @@
   function renderRoster() {
     const list = Object.values(S.members).sort((a, b) => (a.last + a.first).localeCompare(b.last + b.first));
     const rows = list.map(m => {
-      const r = S.roster[m.capid] || {};
       return `<a class="track-card" href="#/m/${m.capid}"><span class="avatar" style="width:46px;height:46px;font-size:15px">${esc(initialsOf(m).toUpperCase() || '?')}</span>
-        <span class="track-text"><b>${esc(shortName(m))}${r.role === 'admin' ? ' <span class="pill">Admin</span>' : ''}${!r.login ? ' <span class="pill warn">No sign-in</span>' : ''}</b>
+        <span class="track-text"><b>${esc(shortName(m))}</b>
         <span class="muted tiny">CAPID ${esc(m.capid)}${m.updatedAt ? ' · updated ' + esc(new Date(m.updatedAt).toLocaleDateString()) : ''}</span>
         <span style="display:flex;flex-wrap:wrap;gap:4px">${trackSummary(m)}</span></span><span class="chev">›</span></a>`;
     }).join('');
@@ -261,7 +260,7 @@
       <section class="card"><div class="card-head"><h2>Squadron roster</h2><button class="btn sm primary" data-act="addMember">+ Add member</button></div>
         <p class="muted small">Every member’s specialty track progress. Tap a member to see or add to their record.</p>
         <p class="muted tiny" id="syncStatus">${esc(syncMsg)}</p>
-        ${rows || '<p class="muted small">No members yet. Tap <b>+ Add member</b> to create each member’s sign-in.</p>'}</section>
+        ${rows || '<p class="muted small">No members yet. Members appear here when they first sign in, or tap <b>+ Add member</b>.</p>'}</section>
       ${accountCard()}`;
   }
   function accountCard() {
@@ -269,17 +268,19 @@
     return `<section class="card"><div class="card-head"><h2>Your sign-in</h2>${isAdmin() ? '<span class="pill">Admin</span>' : ''}</div>
       <p class="muted small" style="margin-bottom:4px">Signed in as <b>${esc(nameOf(u.capid))}</b> (CAPID ${esc(u.capid)}). Your records are saved to the squadron’s account, so they’re the same on your phone and computer.</p>
       <p class="muted tiny" id="syncStatus">${esc(syncMsg)}</p>
-      <div class="row-btns"><button class="btn" data-act="pwModal">Change password</button><button class="btn" data-act="export">Save a backup file</button>
-      ${isAdmin() ? '' : ''}<button class="btn danger" data-act="signOut">Sign out</button></div></section>`;
+      <div class="row-btns">${isAdmin() ? '<button class="btn" data-act="codeModal">Change admin code</button>' : ''}<button class="btn" data-act="export">Save a backup file</button>
+      <button class="btn danger" data-act="signOut">Sign out</button></div></section>`;
   }
   function renderLogin() {
     $('#app').innerHTML = `<section class="card"><h2>Sign in</h2>
-      <p class="muted small" style="margin-top:6px">Track your senior member specialty track training, sign off each requirement, and print the official CAP checklist for your commander. Your squadron admin gives you your sign-in.</p>
+      <p class="muted small" style="margin-top:6px">Track your senior member specialty track training, sign off each requirement, and print the official CAP checklist for your commander.</p>
       <label>CAPID<input id="l_capid" inputmode="numeric" autocomplete="username"></label>
-      <label style="margin-top:10px">Password<input id="l_pw" type="password" autocomplete="current-password"></label>
+      <div id="l_new" hidden><p class="small" style="margin:12px 0 6px"><b>First time here?</b> Enter your name to create your record.</p>
+        <div class="grid"><label>First name<input id="l_first" autocomplete="given-name"></label><label>Last name<input id="l_last" autocomplete="family-name"></label>
+        <label class="wide">CAP grade<select id="l_grade"><option value="">Grade…</option>${gradeOptions('')}</select></label></div></div>
+      <div id="l_admin" hidden><label style="margin-top:10px">Admin code<input id="l_code" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></label></div>
       <div class="row-btns" style="margin-top:14px"><button class="btn primary" data-act="login">Sign in</button></div>
-      <p class="muted tiny" style="margin:16px 0 0">Forgot your password? Ask a squadron admin to reset it.</p>
-      <p style="margin:8px 0 0"><button class="link-btn" style="padding:0" data-act="setupModal">First-time setup (admins)</button></p></section>`;
+      <p style="margin:12px 0 0"><button class="link-btn" style="padding:0" data-act="adminToggle">Squadron admin? Sign in with the admin code</button></p></section>`;
   }
 
   function renderTrack(T, lvId) {
@@ -419,7 +420,7 @@
       <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="savePick">Save</button></div>`);
   }
   function memberModal() {
-    const m = M(), r = S.roster[m.capid] || {}, self = m.capid === me().capid;
+    const m = M(), self = m.capid === me().capid;
     modalCtx = { kind: 'member', m };
     openModal(`<h2>Edit member</h2>
       <p class="muted small">This prints on the bottom of each checklist.</p>
@@ -432,9 +433,7 @@
         <label>Initials<input id="f_ini" value="${esc(m.ini)}" maxlength="5" autocapitalize="characters" placeholder="${esc(initialsOf(m).toUpperCase())}"></label>
       </div>
       ${charterFields('f', 'Unit charter no.', m.charter)}
-      ${isAdmin() && !self ? `<h3>Sign-in</h3>
-        <label>Access<select id="f_role"><option value="member"${r.role !== 'admin' ? ' selected' : ''}>Member — own record only</option><option value="admin"${r.role === 'admin' ? ' selected' : ''}>Admin — sees everyone</option></select></label>
-        <div class="row-btns" style="margin-top:10px"><button class="btn" data-act="resetPw">${r.login ? 'Reset password' : 'Create sign-in'}</button><button class="btn danger" data-act="delMember">Remove member</button></div>` : ''}
+      ${isAdmin() && !self ? `<div class="row-btns" style="margin-top:14px"><button class="btn danger" data-act="delMember">Remove member from roster</button></div>` : ''}
       <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="saveMember">Save</button></div>`);
     charterChanged($('#f_sq'));
   }
@@ -443,9 +442,7 @@
     if (!v('f_last') || !v('f_first')) { toast('Enter at least a first and last name.'); return; }
     m.last = v('f_last'); m.first = v('f_first'); m.mi = v('f_mi').toUpperCase(); m.grade = v('f_grade');
     m.charter = charterValue('f'); m.ini = v('f_ini').toUpperCase();
-    const role = $('#f_role') && $('#f_role').value, r = S.roster[m.capid] || {};
     save(m); closeModal(); rerender();
-    if (role && role !== (r.role || 'member') && r.login) await setRole(m, role);
   }
   // Time in position: total and current service from a track's duty assignments
   function timeInPosition(ts) {
@@ -597,7 +594,7 @@
 
   // ---------- help ----------
   const HELP = [
-    ['Your profile', 'Your name, grade, CAPID and unit charter number print on the bottom of each official checklist. Tap <b>Edit</b> on the home screen to change them. Squadron admins can see everyone’s progress from the roster and add to any record; members see only their own.'],
+    ['Your profile', 'Your name, grade, CAPID and unit charter number print on the bottom of each official checklist. Tap <b>Edit</b> on the home screen to change them. You sign in with your CAPID. Squadron admins also enter the admin code, which shows everyone’s progress on the roster and lets them add to any record.'],
     ['PD levels and qualifications', 'On the home screen, enter the dates you completed each Professional Development level and add the ES / aircrew qualifications you hold (with the date earned from Ops Quals). Requirements like “Complete Level I” or “hold a qualification for 18 months” check themselves from these.'],
     ['Start a track', 'Tap a specialty track. In <b>Track setup</b>, enter the date you started it, your OJT supervisor, and (later) each rating date your commander awards in eServices. Under <b>Time in position</b>, add each job you’ve held in that specialty (or as an assistant) — service-time requirements are counted from these.'],
     ['Sign off requirements', 'Tap any requirement to enter the date, initials (yours or your OJT supervisor’s) and notes. A green check means done. An amber clock means a time requirement is counting down — it shows the date it will be met.'],
@@ -804,85 +801,56 @@
     S.auth = { token: j.token, user: j.user }; S.cur = j.user.capid; persist();
     await pull(); await migrateLegacy();
     location.hash = '#/'; route();
-    if (j.mustChange) pwModal(true); else if (!S.help.hide) openHelp();
+    if (!S.help.hide) openHelp();
   }
   async function doLogin() {
-    const capid = $('#l_capid').value.replace(/\D/g, ''), pw = $('#l_pw').value;
-    if (!capid || !pw) { toast('Enter your CAPID and password.'); return; }
-    try { await afterSignIn(await api('POST', 'login', { capid, password: pw })); } catch (e) { toast(e.offline ? 'No connection — try again when you’re online.' : e.message); }
+    const capid = $('#l_capid').value.replace(/\D/g, ''), code = $('#l_code').value.trim();
+    if (!capid) { toast('Enter your CAPID.'); return; }
+    const body = { capid, code };
+    if (!$('#l_new').hidden) { body.first = $('#l_first').value.trim(); body.last = $('#l_last').value.trim(); body.grade = $('#l_grade').value; if (!body.first || !body.last) { toast('Enter your first and last name.'); return; } }
+    try { await afterSignIn(await api('POST', 'login', body)); }
+    catch (e) {
+      if (e.status === 404) { $('#l_new').hidden = false; $('#l_first').focus(); toast('That CAPID isn’t on the roster yet — enter your name to create your record.'); return; }
+      toast(e.offline ? 'No connection — try again when you’re online.' : e.message);
+    }
   }
   function signOut(expired) {
     S = { v: 2, auth: null, cur: null, members: {}, shadow: {}, pending: {}, roster: {}, help: S.help || {} }; persist();
     location.hash = '#/'; closeModal(); route(); if (expired) toast('Please sign in again.');
   }
-  function setupModal() {
-    modalCtx = { kind: 'setup' };
-    openModal(`<h2>First-time setup</h2><p class="muted small">Creates an admin sign-in using the setup code. Use it once for yourself; add everyone else (including other admins) from the roster.</p>
-      <label>Setup code<input id="s_code" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"></label>
-      <div class="grid" style="margin-top:10px"><label>First name<input id="s_first"></label><label>Last name<input id="s_last"></label>
-      <label>CAP grade<select id="s_grade"><option value="">Grade…</option>${gradeOptions('')}</select></label><label>CAPID<input id="s_capid" inputmode="numeric"></label>
-      <label class="wide">Password (8+ characters)<input id="s_pw" type="password" autocomplete="new-password"></label></div>
-      <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="doSetup">Create admin sign-in</button></div>`);
+  function codeModal() {
+    modalCtx = { kind: 'code' };
+    openModal(`<h2>Change the admin code</h2><p class="muted small">The admin code is what lets you and the other admins see the whole roster. Changing it signs every admin out; they sign back in with the new code.</p>
+      <label>New admin code (8+ letters or numbers)<input id="c_new" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+      <label style="margin-top:10px">New admin code again<input id="c_new2" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+      <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="doCode">Change code</button></div>`);
   }
-  async function doSetup() {
-    const v = id => $('#' + id).value.trim();
-    try { const j = await api('POST', 'setup', { code: v('s_code'), first: v('s_first'), last: v('s_last'), grade: v('s_grade'), capid: v('s_capid'), password: $('#s_pw').value }); closeModal(); await afterSignIn(j); }
+  async function doCode() {
+    const a = $('#c_new').value.trim().toUpperCase(), b = $('#c_new2').value.trim().toUpperCase();
+    if (a !== b) { toast('The two codes don’t match.'); return; }
+    try { const j = await api('POST', 'admincode', { next: a }); S.auth.token = j.token; persist(); closeModal(); toast('Admin code changed. Give the new code to the other admins.'); }
     catch (e) { toast(e.offline ? 'No connection.' : e.message); }
   }
-  function pwModal(forced) {
-    modalCtx = { kind: 'pw', sticky: !!forced };
-    openModal(`<h2>${forced ? 'Choose your own password' : 'Change password'}</h2>${forced ? '<p class="muted small">You signed in with a temporary password. Pick one only you know.</p>' : ''}
-      <label>Current password<input id="p_cur" type="password" autocomplete="current-password"></label>
-      <label style="margin-top:10px">New password (8+ characters)<input id="p_new" type="password" autocomplete="new-password"></label>
-      <label style="margin-top:10px">New password again<input id="p_new2" type="password" autocomplete="new-password"></label>
-      <div class="actions">${forced ? '' : '<button class="btn" data-act="close">Cancel</button>'}<button class="btn primary" data-act="doPw">Save password</button></div>`);
-  }
-  async function doPw() {
-    if ($('#p_new').value !== $('#p_new2').value) { toast('The new passwords don’t match.'); return; }
-    try { const j = await api('POST', 'password', { current: $('#p_cur').value, next: $('#p_new').value }); S.auth.token = j.token; persist(); closeModal(); toast('Password changed.'); }
-    catch (e) { toast(e.offline ? 'No connection.' : e.message); }
-  }
-  const tempPw = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = new Uint8Array(10); crypto.getRandomValues(r); return Array.from(r, b => a[b % a.length]).join(''); };
   function addMemberModal() {
     modalCtx = { kind: 'add' };
-    openModal(`<h2>Add a member</h2><p class="muted small">Creates their sign-in. Give them their CAPID and the temporary password below; they’ll choose their own the first time they sign in.</p>
+    openModal(`<h2>Add a member</h2><p class="muted small">Puts them on the roster. They sign in with just their CAPID.</p>
       <div class="grid g3"><label>Last name<input id="a_last"></label><label>First name<input id="a_first"></label><label>M.I.<input id="a_mi" maxlength="2"></label>
-      <label>CAP grade<select id="a_grade"><option value="">Grade…</option>${gradeOptions('')}</select></label><label>CAPID<input id="a_capid" inputmode="numeric"></label>
-      <label>Access<select id="a_role"><option value="member">Member — own record only</option><option value="admin">Admin — sees everyone</option></select></label></div>
-      <label style="margin-top:10px">Temporary password<input id="a_pw" value="${tempPw()}" autocomplete="off" spellcheck="false" style="font-family:ui-monospace,Menlo,Consolas,monospace"></label>
+      <label>CAP grade<select id="a_grade"><option value="">Grade…</option>${gradeOptions('')}</select></label><label>CAPID<input id="a_capid" inputmode="numeric"></label></div>
       <h3>Specialty tracks they’re working on</h3>${trackChecks([])}
       <div class="actions"><button class="btn" data-act="close">Cancel</button><button class="btn primary" data-act="doAdd">Add member</button></div>`);
   }
   async function doAdd() {
     const v = id => $('#' + id).value.trim(), sel = readChecks();
     try {
-      const j = await api('POST', 'users', { capid: v('a_capid'), first: v('a_first'), last: v('a_last'), grade: v('a_grade'), role: v('a_role'), password: v('a_pw') });
+      const j = await api('POST', 'users', { capid: v('a_capid'), first: v('a_first'), last: v('a_last'), grade: v('a_grade') });
       adopt(j.member); const m = S.members[j.member.capid];
-      if (v('a_mi')) m.mi = v('a_mi').toUpperCase(); m.sel = sel; m.charter = m.charter || (M() && M().charter) || '';
-      save(m); S.roster[m.capid] = { first: m.first, last: m.last, grade: m.grade, role: v('a_role'), login: true };
-      const pw = v('a_pw'); closeModal(); refresh();
-      openModal(`<h2>Member added</h2><p>Give <b>${esc(shortName(m))}</b> these to sign in at <b>${esc(location.host)}</b>:</p>
-        <p style="font:600 18px/1.6 ui-monospace,Menlo,Consolas,monospace">CAPID ${esc(m.capid)}<br>Password ${esc(pw)}</p>
-        <p class="muted small">They’ll be asked to choose their own password the first time.</p><div class="actions"><button class="btn primary" data-act="close">Done</button></div>`);
+      if (v('a_mi')) m.mi = v('a_mi').toUpperCase(); m.sel = sel; m.charter = m.charter || (S.members[me().capid] || {}).charter || '';
+      save(m); S.roster[m.capid] = { first: m.first, last: m.last, grade: m.grade };
+      closeModal(); refresh(); toast(shortName(m) + ' added. They sign in with CAPID ' + m.capid + '.');
     } catch (e) { toast(e.offline ? 'No connection.' : e.message); }
-  }
-  async function resetSignIn(m) {
-    const pw = tempPw(), r = S.roster[m.capid] || {};
-    if (!confirm((r.login ? 'Reset the password for ' : 'Create a sign-in for ') + shortName(m) + '?')) return;
-    try {
-      await api('POST', 'users', { capid: m.capid, first: m.first, last: m.last, grade: m.grade, role: r.role || 'member', password: pw });
-      S.roster[m.capid] = Object.assign({}, r, { login: true, role: r.role || 'member' }); persist(); closeModal(); refresh();
-      openModal(`<h2>Temporary password</h2><p>${esc(shortName(m))} signs in with:</p><p style="font:600 18px/1.6 ui-monospace,Menlo,Consolas,monospace">CAPID ${esc(m.capid)}<br>Password ${esc(pw)}</p>
-        <p class="muted small">They’ll choose their own password when they sign in.</p><div class="actions"><button class="btn primary" data-act="close">Done</button></div>`);
-    } catch (e) { toast(e.offline ? 'No connection.' : e.message); }
-  }
-  async function setRole(m, role) {
-    const r = S.roster[m.capid] || {};
-    try { await api('POST', 'users', { capid: m.capid, first: m.first, last: m.last, grade: m.grade, role }); S.roster[m.capid] = Object.assign({}, r, { role }); persist(); toast(shortName(m) + ' is now ' + (role === 'admin' ? 'an admin.' : 'a member.')); }
-    catch (e) { toast(e.offline ? 'No connection.' : e.message); }
   }
   async function removeMember(m) {
-    if (!confirm('Remove ' + shortName(m) + '? This deletes their sign-in and all their training records. It can’t be undone.')) return;
+    if (!confirm('Remove ' + shortName(m) + ' from the roster? This deletes all their training records. It can’t be undone.')) return;
     try { await api('DELETE', 'users/' + m.capid); delete S.members[m.capid]; delete S.shadow[m.capid]; delete S.pending[m.capid]; delete S.roster[m.capid]; persist(); closeModal(); location.hash = '#/'; route(); toast('Member removed.'); }
     catch (e) { toast(e.offline ? 'No connection.' : e.message); }
   }
@@ -924,12 +892,10 @@
       case 'doAdd': await doAdd(); break;
       case 'editMember': memberModal(); break;
       case 'saveMember': await saveMember(); break;
-      case 'resetPw': await resetSignIn(modalCtx.m); break;
       case 'login': await doLogin(); break;
-      case 'setupModal': setupModal(); break;
-      case 'doSetup': await doSetup(); break;
-      case 'pwModal': pwModal(false); break;
-      case 'doPw': await doPw(); break;
+      case 'adminToggle': $('#l_admin').hidden = !$('#l_admin').hidden; if (!$('#l_admin').hidden) $('#l_code').focus(); break;
+      case 'codeModal': codeModal(); break;
+      case 'doCode': await doCode(); break;
       case 'signOut': if (!Object.keys(S.pending).length || confirm('Some changes haven\u2019t been sent yet. Sign out anyway and lose them?')) signOut(); break;
       case 'delTrack': {
         const m = M(), tid = $('#app').dataset.track, T = TRACKS[tid];
@@ -985,7 +951,7 @@
   });
   document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.ch) charterChanged(e.target); });
   $('#helpBtn').addEventListener('click', openHelp);
-  addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target.id === 'l_pw' || e.target.id === 'l_capid')) doLogin(); });
+  addEventListener('keydown', e => { if (e.key === 'Enter' && /^l_/.test(e.target.id)) doLogin(); });
   addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden && !(modalCtx && modalCtx.sticky)) closeModal(); });
 
   let tt;
